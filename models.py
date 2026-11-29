@@ -120,7 +120,8 @@ class JobType(models.TextChoices):
 
 class Recording(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    workspace_id = models.UUIDField(db_index=True)
+    # Null under OWNERSHIP="user": the recording belongs to its owner alone.
+    workspace_id = models.UUIDField(db_index=True, null=True, blank=True)
     owner = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -221,6 +222,14 @@ class Recording(models.Model):
 
     def __str__(self):
         return f"{self.title} ({self.status})"
+
+    @property
+    def storage_scope(self) -> str:
+        """The storage-key segment above this recording: its workspace, or,
+        under ``OWNERSHIP="user"`` (no workspace), its owner."""
+        if self.workspace_id is not None:
+            return str(self.workspace_id)
+        return f"user-{self.owner_id}"
 
 
 class Speaker(models.Model):
@@ -408,7 +417,8 @@ class RecordingShare(models.Model):
 # machinery nobody is expected to hand-author through the admin.
 class Job(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    workspace_id = models.UUIDField(db_index=True)
+    # Null under OWNERSHIP="user": the recording belongs to its owner alone.
+    workspace_id = models.UUIDField(db_index=True, null=True, blank=True)
     owner = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,

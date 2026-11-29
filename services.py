@@ -40,7 +40,7 @@ from django.utils import timezone
 from stapel_core.django.api.errors import ERR_500_INTERNAL, StapelServiceError
 
 from . import chunked, duplicates, events, media_types
-from .conf import recordings_settings
+from .conf import ownership, recordings_settings
 from .errors import (
     ERR_400_MULTIPART_PARTS_INVALID,
     ERR_400_UPLOAD_SIZE_INVALID,
@@ -248,7 +248,7 @@ def _storage_key(
     recording: Recording, *, filename: str, content_type: str | None = None
 ) -> str:
     prefix = recordings_settings.STORAGE_PREFIX.strip("/")
-    base = f"{prefix}/{recording.workspace_id}/{recording.id}/audio"
+    base = f"{prefix}/{recording.storage_scope}/{recording.id}/audio"
     return f"{base}{validated_upload_ext(filename, content_type)}"
 
 
@@ -351,6 +351,7 @@ def upload_limits() -> dict:
         "allowed_extensions": sorted(
             e.lower() for e in (recordings_settings.UPLOAD_EXTENSION_ALLOWLIST or [])
         ),
+        "ownership": ownership(),
     }
 
 

@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.46.0] — 2026-11-29
+
+Minor. One migration (`0010_workspace_optional`: `workspace_id` nullable on
+`Recording` and `Job`). Contract: `workspace_id` is nullable on the recording
+and job DTOs and on every `recording.*` event; `upload-limits` gains
+`ownership`.
+
+### Added — `OWNERSHIP`: per-user or per-workspace recordings
+
+A deployment without stapel-workspaces had no way to accept an upload:
+`workspace_id` was required and membership asked of a module that was not
+there, failing closed. Opting out of the membership gate still left the host
+minting workspace ids that named nothing.
+
+- `STAPEL_RECORDINGS["OWNERSHIP"]`: `"workspace"` (default, unchanged) or
+  `"user"` — the recording belongs to its owner alone: no `workspace_id`
+  (null; one sent is refused with 400, never dropped), storage keys under
+  `user-<owner id>`, events carry `workspace_id: null`, the upload lookup
+  needs no workspace. Settings only (`no_env`).
+- `GET /recordings/upload-limits` answers `ownership`, so a client knows
+  whether to name a workspace.
+- `stapel_recordings.E013`: an unknown `OWNERSHIP` fails `check`.
+- Under `"workspace"` a create without `workspace_id` is a 400 naming the
+  field, as before.
+
 ## [0.45.0] — 2026-11-27
 
 Minor. No migration. A host with its own recording DTO adds the field.

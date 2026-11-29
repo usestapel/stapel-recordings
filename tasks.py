@@ -97,7 +97,7 @@ def purge_soft_deleted_recordings(limit: int | None = None) -> dict:
             result["already_open"] += 1
             continue
         client.request_erasure(
-            SUBJECT_RECORDING, key, workspace_id=str(recording.workspace_id)
+            SUBJECT_RECORDING, key, workspace_id=str(recording.workspace_id) if recording.workspace_id else None
         )
         result["requested"] += 1
 

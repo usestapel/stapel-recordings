@@ -274,7 +274,7 @@ class _CallableStage(Stage):
 
 def _key(recording, suffix: str) -> str:
     prefix = recordings_settings.STORAGE_PREFIX.strip("/")
-    return f"{prefix}/{recording.workspace_id}/{recording.id}/{suffix}"
+    return f"{prefix}/{recording.storage_scope}/{recording.id}/{suffix}"
 
 
 def _file_content_hash(path: str) -> str:

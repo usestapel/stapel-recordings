@@ -58,12 +58,17 @@ ACTION_RESUMMARIZED = "recording.resummarized"
 ACTION_NEEDS_PAYMENT = "recording.needs_payment"
 
 
+def _workspace(recording) -> str | None:
+    """The recording's workspace id, or None under ``OWNERSHIP="user"``."""
+    return str(recording.workspace_id) if recording.workspace_id else None
+
+
 def emit_uploaded(recording) -> None:
     emit(
         ACTION_UPLOADED,
         {
             "recording_id": str(recording.id),
-            "workspace_id": str(recording.workspace_id),
+            "workspace_id": _workspace(recording),
             "owner_id": str(recording.owner_id) if recording.owner_id else None,
             "storage_key": recording.file_storage_key,
             "file_size_bytes": recording.file_size_bytes,
@@ -100,7 +105,7 @@ def emit_stage_completed(
         ACTION_STAGE_COMPLETED,
         {
             "recording_id": str(recording.id),
-            "workspace_id": str(recording.workspace_id),
+            "workspace_id": _workspace(recording),
             "stage": stage,
             "stage_index": int(stage_index),
             "status": recording.status,
@@ -129,7 +134,7 @@ def emit_completed(recording, *, run_id=None, attempt=None) -> None:
         ACTION_COMPLETED,
         {
             "recording_id": str(recording.id),
-            "workspace_id": str(recording.workspace_id),
+            "workspace_id": _workspace(recording),
             "owner_id": str(recording.owner_id) if recording.owner_id else None,
             "duration_seconds": recording.duration_seconds,
             "segments_count": recording.segments_count,
@@ -160,7 +165,7 @@ def emit_resummarized(recording, *, job_id, user_id=None, origin=None, reason=No
         ACTION_RESUMMARIZED,
         {
             "recording_id": str(recording.id),
-            "workspace_id": str(recording.workspace_id),
+            "workspace_id": _workspace(recording),
             "user_id": str(user_id) if user_id is not None else None,
             "job_id": str(job_id),
             "origin": origin or "user",
@@ -177,7 +182,7 @@ def emit_failed(
         ACTION_FAILED,
         {
             "recording_id": str(recording.id),
-            "workspace_id": str(recording.workspace_id),
+            "workspace_id": _workspace(recording),
             "stage": stage,
             "reason": reason,
             "user_retryable": bool(user_retryable),
@@ -203,7 +208,7 @@ def emit_needs_payment(
         ACTION_NEEDS_PAYMENT,
         {
             "recording_id": str(recording.id),
-            "workspace_id": str(recording.workspace_id),
+            "workspace_id": _workspace(recording),
             "owner_id": str(recording.owner_id) if recording.owner_id else None,
             "stage": stage,
             "reason": reason,

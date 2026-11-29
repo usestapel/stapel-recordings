@@ -42,7 +42,9 @@ class CreateRecordingResponseSerializer(StapelDataclassSerializer):
 class CreateRecordingRequestSerializer(serializers.Serializer):
     """Incoming payload to create a recording + open an upload session."""
 
-    workspace_id = serializers.UUIDField()
+    # Required under OWNERSHIP="workspace" (the default), refused under
+    # OWNERSHIP="user" — see validate_workspace_id / validate.
+    workspace_id = serializers.UUIDField(required=False, allow_null=True)
     title = serializers.CharField(max_length=500)
     source_type = serializers.CharField(max_length=32, required=False)
     language = serializers.CharField(max_length=10, required=False, allow_null=True)
@@ -56,6 +58,24 @@ class CreateRecordingRequestSerializer(serializers.Serializer):
     # allow_duplicate.
     fingerprint = serializers.RegexField(r"^[0-9a-f]{64}$", required=False)
     allow_duplicate = serializers.BooleanField(required=False, default=False)
+
+    def validate(self, attrs):
+        from .conf import user_owned
+
+        workspace_id = attrs.get("workspace_id")
+        if user_owned():
+            if workspace_id is not None:
+                raise serializers.ValidationError(
+                    {"workspace_id": [serializers.ErrorDetail(
+                        "This deployment files recordings under their owner; "
+                        "workspace_id is not accepted.", code="invalid")]}
+                )
+            attrs["workspace_id"] = None
+        elif workspace_id is None:
+            raise serializers.ValidationError(
+                {"workspace_id": [serializers.ErrorDetail("This field is required.", code="required")]}
+            )
+        return attrs
 
     def validate_source_type(self, value):
         from .sources import is_valid_source_type, registered_source_types

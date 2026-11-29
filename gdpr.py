@@ -37,7 +37,7 @@ class RecordingsGDPRProvider(GDPRProvider):
             "recordings": [
                 {
                     "id": str(r.id),
-                    "workspace_id": str(r.workspace_id),
+                    "workspace_id": str(r.workspace_id) if r.workspace_id else None,
                     "title": r.title,
                     "status": r.status,
                     "language": r.language,

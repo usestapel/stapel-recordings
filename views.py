@@ -69,7 +69,7 @@ from stapel_core.django.api.pagination import AnchorPagination
 from stapel_core.django.api.permissions import IsNotAnonymousUser
 
 from . import chunked, duplicates, media, pipeline, services, shares, stages
-from .conf import flag, recordings_settings
+from .conf import flag, recordings_settings, user_owned
 from .dto import (
     CreateRecordingResponse,
     MultipartManifestDTO,
@@ -415,7 +415,7 @@ class RecordingListCreateView(SerializerSeamMixin, APIView):
         # answer to it: without this check any account could mint a recording
         # inside any organization's workspace, where its members would then
         # see it listed.
-        if flag("REQUIRE_WORKSPACE_MEMBERSHIP_ON_CREATE") and not services.check_workspace_membership(
+        if workspace_id is not None and flag("REQUIRE_WORKSPACE_MEMBERSHIP_ON_CREATE") and not services.check_workspace_membership(
             user_id=getattr(request.user, "pk", None), workspace_id=workspace_id
         ):
             return StapelErrorResponse(403, ERR_403_WORKSPACE_FORBIDDEN)
@@ -595,21 +595,28 @@ class UploadLookupView(SerializerSeamMixin, APIView):
     @extend_schema(
         parameters=[
             OpenApiParameter(name="fingerprint", type=str, location=OpenApiParameter.QUERY, required=True),
-            OpenApiParameter(name="workspace_id", type=str, location=OpenApiParameter.QUERY, required=True),
+            OpenApiParameter(
+                name="workspace_id", type=str, location=OpenApiParameter.QUERY, required=False,
+                description='Required under OWNERSHIP="workspace"; ignored under "user".',
+            ),
         ],
         responses={200: UploadLookupSerializer},
     )
     def get(self, request):  # noqa: R007
         fingerprint = str(request.query_params.get("fingerprint") or "").strip().lower()
         workspace_id = request.query_params.get("workspace_id")
-        try:
-            workspace_id = uuid.UUID(str(workspace_id))
-        except (TypeError, ValueError):
-            return StapelErrorResponse(403, ERR_403_WORKSPACE_FORBIDDEN)
-        if not services.check_workspace_membership(
-            user_id=getattr(request.user, "pk", None), workspace_id=workspace_id
-        ):
-            return StapelErrorResponse(403, ERR_403_WORKSPACE_FORBIDDEN)
+        if user_owned():
+            # No workspaces: the caller's own recordings are the scope.
+            workspace_id = None
+        else:
+            try:
+                workspace_id = uuid.UUID(str(workspace_id))
+            except (TypeError, ValueError):
+                return StapelErrorResponse(403, ERR_403_WORKSPACE_FORBIDDEN)
+            if not services.check_workspace_membership(
+                user_id=getattr(request.user, "pk", None), workspace_id=workspace_id
+            ):
+                return StapelErrorResponse(403, ERR_403_WORKSPACE_FORBIDDEN)
         visible = get_policy().visible_queryset(
             request.user, Recording.objects.filter(workspace_id=workspace_id)
         )

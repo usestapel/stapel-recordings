@@ -435,6 +435,17 @@ DEFAULTS = {
         # this list, never replaced by it.
         "RESERVED_METADATA_KEYS": [],
 
+        # ── Who a recording belongs to ────────────────────────────────
+        # "workspace" (default): every recording is filed under a workspace
+        # the creator is a member of (``workspace_id`` required on create,
+        # membership asked of stapel-workspaces, storage keys and events
+        # carry the workspace). "user": recordings belong to their owner
+        # alone — no workspace, ``workspace_id`` is null and refused on
+        # create, storage keys are namespaced by the owner. For a deployment
+        # without stapel-workspaces (a single-team stand, a personal tool).
+        # Read by clients through ``GET /recordings/upload-limits``.
+        "OWNERSHIP": "workspace",
+
         # ── Workspace membership gate on create ───────────────────────
         # ``POST /recordings`` names the workspace the new recording lands
         # in, and the caller supplies that id. True (default): the id is
@@ -650,7 +661,8 @@ recordings_settings = AppSettings(
     #     of what it is sent. An env var that switches it off turns every
     #     later upload's container into a stored artifact, at the ceiling
     #     that was raised on the promise the container would be discarded;
-    #   * the two membership/listing switches can only ever be flipped OPEN.
+    #   * the two membership/listing switches can only ever be flipped OPEN,
+    #     and OWNERSHIP decides whether workspace membership is asked at all.
     #
     # They still resolve via STAPEL_RECORDINGS, a flat Django setting, or the
     # default: these are deployment declarations, so they are stated in
@@ -670,8 +682,27 @@ recordings_settings = AppSettings(
         "STORAGE_SIGNS_GET_URLS",
         "REQUIRE_WORKSPACE_MEMBERSHIP_ON_CREATE",
         "WORKSPACE_LISTING_MEMBERS_SEE_ALL",
+        "OWNERSHIP",
     ),
 )
+
+#: The two answers ``OWNERSHIP`` may take.
+OWNERSHIP_WORKSPACE = "workspace"
+OWNERSHIP_USER = "user"
+OWNERSHIPS = frozenset({OWNERSHIP_WORKSPACE, OWNERSHIP_USER})
+
+
+def ownership() -> str:
+    """The effective ``OWNERSHIP``. An unknown value reads as ``"workspace"``
+    (the stricter mode: it asks for membership); ``stapel_recordings.E013``
+    names it at boot."""
+    raw = str(recordings_settings.OWNERSHIP or "").strip().lower()
+    return raw if raw in OWNERSHIPS else OWNERSHIP_WORKSPACE
+
+
+def user_owned() -> bool:
+    """True when recordings belong to their owner alone (``OWNERSHIP="user"``)."""
+    return ownership() == OWNERSHIP_USER
 
 #: Spellings :func:`flag` accepts. Anything else is "not a boolean".
 _TRUTHY = frozenset({"1", "true", "yes", "on"})

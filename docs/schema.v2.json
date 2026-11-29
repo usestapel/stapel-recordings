@@ -1347,7 +1347,7 @@
             "schema": {
               "type": "string"
             },
-            "required": true
+            "description": "Required under OWNERSHIP=\"workspace\"; ignored under \"user\"."
           }
         ],
         "tags": [
@@ -1716,7 +1716,8 @@
         "properties": {
           "workspace_id": {
             "type": "string",
-            "format": "uuid"
+            "format": "uuid",
+            "nullable": true
           },
           "title": {
             "type": "string",
@@ -1750,8 +1751,7 @@
         },
         "required": [
           "filename",
-          "title",
-          "workspace_id"
+          "title"
         ]
       },
       "CreateRecordingResponse": {
@@ -1791,7 +1791,8 @@
             "nullable": true
           },
           "workspace_id": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "type": {
             "type": "string"
@@ -2074,7 +2075,8 @@
             "type": "string"
           },
           "workspace_id": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "title": {
             "type": "string"
@@ -2386,7 +2388,7 @@
       },
       "UploadLimitsDTO": {
         "type": "object",
-        "description": "The upload ceilings, and what will be kept, readable before the first\nbyte is sent.\n\n``max_upload_bytes`` is what ``error.413.recording_too_large`` enforces;\n``multipart_part_size`` / ``max_multipart_parts`` bound the multipart\nflow; ``allowed_extensions`` is what ``error.415.recording_unsupported_media``\nenforces. A client that reads this can refuse a file locally and phrase\nthe refusal with the real numbers instead of discovering them from a\nrejected request.\n\nThe ``audio_only_ingest`` / ``stored_audio_*`` half says what the\nservice does with an accepted file: extracts its audio track, downmixes\nto mono, keeps that and nothing else. It is why ``max_upload_bytes`` can\nbe much larger than ``max_stored_bytes`` — and\n``stored_bytes_per_hour`` is what a UI multiplies to tell someone what\nan hour of recording will cost them.",
+        "description": "The upload ceilings, and what will be kept, readable before the first\nbyte is sent.\n\n``max_upload_bytes`` is what ``error.413.recording_too_large`` enforces;\n``multipart_part_size`` / ``max_multipart_parts`` bound the multipart\nflow; ``allowed_extensions`` is what ``error.415.recording_unsupported_media``\nenforces. A client that reads this can refuse a file locally and phrase\nthe refusal with the real numbers instead of discovering them from a\nrejected request.\n\nThe ``audio_only_ingest`` / ``stored_audio_*`` half says what the\nservice does with an accepted file: extracts its audio track, downmixes\nto mono, keeps that and nothing else. It is why ``max_upload_bytes`` can\nbe much larger than ``max_stored_bytes`` — and\n``stored_bytes_per_hour`` is what a UI multiplies to tell someone what\nan hour of recording will cost them.\n\n``ownership`` is ``STAPEL_RECORDINGS[\"OWNERSHIP\"]``: ``\"workspace\"`` —\na create names the workspace it lands in; ``\"user\"`` — it names none,\nand one it names is refused. Example: workspace",
         "properties": {
           "max_upload_bytes": {
             "type": "integer"
@@ -2420,6 +2422,9 @@
             "items": {
               "type": "string"
             }
+          },
+          "ownership": {
+            "type": "string"
           }
         },
         "required": [
@@ -2429,6 +2434,7 @@
           "max_stored_bytes",
           "max_upload_bytes",
           "multipart_part_size",
+          "ownership",
           "stored_audio_channels",
           "stored_audio_codec",
           "stored_audio_sample_rate",

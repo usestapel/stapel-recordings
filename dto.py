@@ -50,7 +50,8 @@ class RecordingDTO:
 
     id: str
     resource_key: str
-    workspace_id: str
+    #: Null under OWNERSHIP="user": the recording belongs to its owner alone.
+    workspace_id: Optional[str]
     title: str
     status: str
     source_type: str
@@ -100,7 +101,11 @@ class UploadLimitsDTO:
     to mono, keeps that and nothing else. It is why ``max_upload_bytes`` can
     be much larger than ``max_stored_bytes`` — and
     ``stored_bytes_per_hour`` is what a UI multiplies to tell someone what
-    an hour of recording will cost them."""
+    an hour of recording will cost them.
+
+    ``ownership`` is ``STAPEL_RECORDINGS["OWNERSHIP"]``: ``"workspace"`` —
+    a create names the workspace it lands in; ``"user"`` — it names none,
+    and one it names is refused. Example: workspace"""
 
     max_upload_bytes: int
     max_stored_bytes: int
@@ -112,6 +117,7 @@ class UploadLimitsDTO:
     multipart_part_size: int
     max_multipart_parts: int
     allowed_extensions: list[str]
+    ownership: str
 
 
 @dataclass
@@ -208,7 +214,7 @@ class JobDTO:
 
     id: str
     recording_id: Optional[str]
-    workspace_id: str
+    workspace_id: Optional[str]
     type: str
     status: str
     queued_at: str
@@ -334,7 +340,7 @@ def recording_to_dto(recording) -> RecordingDTO:
     return RecordingDTO(
         id=str(recording.id),
         resource_key=resource_key(recording),
-        workspace_id=str(recording.workspace_id),
+        workspace_id=str(recording.workspace_id) if recording.workspace_id else None,
         title=recording.title,
         status=recording.status,
         source_type=recording.source_type,
@@ -381,7 +387,7 @@ def job_to_dto(job) -> JobDTO:
     return JobDTO(
         id=str(job.id),
         recording_id=str(job.recording_id) if job.recording_id else None,
-        workspace_id=str(job.workspace_id),
+        workspace_id=str(job.workspace_id) if job.workspace_id else None,
         type=job.type,
         status=job.status,
         queued_at=job.queued_at.isoformat(),

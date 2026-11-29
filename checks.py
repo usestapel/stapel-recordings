@@ -566,3 +566,22 @@ def check_agent_version_for_transcript_handoff(app_configs, **kwargs):
         ),
         id="stapel_recordings.W011",
     )]
+
+
+@checks.register(checks.Tags.compatibility)
+def check_ownership(app_configs, **kwargs):
+    """E: OWNERSHIP is one of its two answers. An unknown value would read as
+    "workspace" (the stricter mode), which on a deployment that meant "user"
+    refuses every create that names no workspace."""
+    from .conf import OWNERSHIPS, recordings_settings
+
+    raw = str(recordings_settings.OWNERSHIP or "").strip().lower()
+    if raw in OWNERSHIPS:
+        return []
+    return [checks.Error(
+        f"STAPEL_RECORDINGS['OWNERSHIP'] = {recordings_settings.OWNERSHIP!r} is not one of "
+        f"{sorted(OWNERSHIPS)}.",
+        hint='"workspace": recordings are filed under a workspace (needs stapel-workspaces); '
+             '"user": they belong to their owner alone.',
+        id="stapel_recordings.E013",
+    )]

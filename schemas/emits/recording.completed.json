@@ -4,19 +4,61 @@
   "description": "The pipeline finished; the recording is ready to view. run_id identifies THIS pipeline run and attempt counts the runs of this recording (1 = the first processing, +1 per reprocess): the same recording can be run again, so a metering/billing consumer keys its idempotency on recording_id + run_id — recording_id alone makes every re-run free. Optional in the schema so payloads emitted before run identity existed still validate; the driver always sends both.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["recording_id", "workspace_id"],
+  "required": [
+    "recording_id",
+    "workspace_id"
+  ],
   "properties": {
-    "recording_id": {"type": "string"},
-    "workspace_id": {"type": "string"},
-    "owner_id": {"type": ["string", "null"]},
-    "duration_seconds": {"type": ["number", "null"]},
-    "segments_count": {"type": "integer"},
-    "speakers_count": {"type": "integer"},
-    "word_count": {"type": "integer"},
-    "provider_used": {"type": ["string", "null"]},
-    "run_id": {"type": "string"},
-    "attempt": {"type": "integer", "minimum": 1},
-    "duplicate_of": {"type": "string", "description": "Present when this run repeats a completed recording of the same owner (same file): that recording's id."},
-    "charge_waived": {"type": "boolean", "description": "With duplicate_of: true when the run was not asked for explicitly, so a metering consumer does not bill the same file twice; false when the owner chose to process it again."}
+    "recording_id": {
+      "type": "string"
+    },
+    "workspace_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "owner_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "duration_seconds": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "segments_count": {
+      "type": "integer"
+    },
+    "speakers_count": {
+      "type": "integer"
+    },
+    "word_count": {
+      "type": "integer"
+    },
+    "provider_used": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "run_id": {
+      "type": "string"
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "duplicate_of": {
+      "type": "string",
+      "description": "Present when this run repeats a completed recording of the same owner (same file): that recording's id."
+    },
+    "charge_waived": {
+      "type": "boolean",
+      "description": "With duplicate_of: true when the run was not asked for explicitly, so a metering consumer does not bill the same file twice; false when the owner chose to process it again."
+    }
   }
 }
