@@ -13,6 +13,7 @@ from .dto import (
     SharedRecordingDTO,
     ShareUnlockDTO,
     TranscriptSegmentDTO,
+    RecordingCapabilitiesDTO,
     UploadLimitsDTO,
     UploadLookupDTO,
     UploadSessionDTO,
@@ -27,6 +28,11 @@ class RecordingSerializer(StapelDataclassSerializer):
 class UploadSessionSerializer(StapelDataclassSerializer):
     class Meta:
         dataclass = UploadSessionDTO
+
+
+class RecordingCapabilitiesSerializer(StapelDataclassSerializer):
+    class Meta:
+        dataclass = RecordingCapabilitiesDTO
 
 
 class UploadLimitsSerializer(StapelDataclassSerializer):

@@ -24,6 +24,7 @@ from .views import (
     SharedRecordingMediaView,
     SharedRecordingView,
     ShareUnlockView,
+    RecordingCapabilitiesView,
     UploadLimitsView,
     UploadLookupView,
 )
@@ -33,6 +34,7 @@ urlpatterns = [
     # Read the ceilings before uploading. A literal segment, listed before
     # the <uuid> routes it can never collide with.
     path("recordings/upload-limits", UploadLimitsView.as_view(), name="recordings-upload-limits"),
+    path("recordings/capabilities", RecordingCapabilitiesView.as_view(), name="recordings-capabilities"),
     # Is this file (by fingerprint) already here, or resumable?
     path("recordings/uploads/lookup", UploadLookupView.as_view(), name="recordings-upload-lookup"),
     path("recordings/<uuid:recording_id>", RecordingDetailView.as_view(), name="recordings-detail"),

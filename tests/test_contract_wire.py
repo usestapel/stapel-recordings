@@ -475,6 +475,11 @@ def _upload_limits(call):
     return call(client_for(make_user()))
 
 
+@recipe("GET", "/recordings/capabilities")
+def _capabilities(call):
+    return call(client_for(make_user()))
+
+
 @recipe("POST", "/recordings/{recording_id}/finalize")
 def _finalize(call):
     owner = make_user()
@@ -856,6 +861,8 @@ def test_every_read_is_also_driven_in_its_emptiest_state():
         # There is no per-caller or per-row state for it to be empty of, so an
         # "empty" run would be byte-for-byte the populated one.
         ("GET", V1 + "/recordings/upload-limits"),
+        # Same: one boolean read from SUMMARIZE_ENABLED.
+        ("GET", V1 + "/recordings/capabilities"),
         # JobDTO.recording_id is null only for a job with no recording, and
         # this endpoint exists to queue work FOR a recording — it names one in
         # the path and puts it on the job. No legal state of this operation

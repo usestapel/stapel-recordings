@@ -85,6 +85,19 @@ class UploadSessionDTO:
 
 
 @dataclass
+class RecordingCapabilitiesDTO:
+    """What this deployment does with a recording, readable by a client.
+
+    ``summaries`` is ``SUMMARIZE_ENABLED``: off means no recording will carry
+    a summary and the re-summarize endpoint answers 503, so a client hides the
+    summary surface instead of showing an empty card beside a button that
+    cannot work.
+    """
+
+    summaries: bool
+
+
+@dataclass
 class UploadLimitsDTO:
     """The upload ceilings, and what will be kept, readable before the first
     byte is sent.
@@ -445,6 +458,12 @@ def media_grant_to_dto(grant) -> MediaURLDTO:
         expires_at=grant.expires_at.isoformat(),
         expires_in=int(grant.ttl_seconds),
     )
+
+
+def capabilities_to_dto() -> RecordingCapabilitiesDTO:
+    from .conf import recordings_settings
+
+    return RecordingCapabilitiesDTO(summaries=bool(recordings_settings.SUMMARIZE_ENABLED))
 
 
 def upload_limits_to_dto() -> UploadLimitsDTO:

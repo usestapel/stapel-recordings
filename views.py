@@ -85,6 +85,7 @@ from .dto import (
     recording_to_dto,
     segment_to_dto,
     shared_recording_to_dto,
+    capabilities_to_dto,
     upload_limits_to_dto,
     upload_session_to_dto,
 )
@@ -121,6 +122,7 @@ from .serializers import (
     ShareUnlockResponseSerializer,
     TranscriptPageSerializer,
     TranscriptSegmentSerializer,
+    RecordingCapabilitiesSerializer,
     UploadLimitsSerializer,
     UploadLookupSerializer,
 )
@@ -484,6 +486,19 @@ class UploadLimitsView(SerializerSeamMixin, APIView):
     @extend_schema(responses={200: UploadLimitsSerializer})
     def get(self, request):  # noqa: R007
         return StapelResponse(self.get_response_serializer_class()(upload_limits_to_dto()))
+
+
+@extend_schema(tags=["Recordings"])
+class RecordingCapabilitiesView(SerializerSeamMixin, APIView):
+    """What this deployment does with a recording (``summaries``), so a
+    client draws only the surfaces that can work."""
+
+    permission_classes = [IsNotAnonymousUser]
+    response_serializer_class = RecordingCapabilitiesSerializer
+
+    @extend_schema(responses={200: RecordingCapabilitiesSerializer})
+    def get(self, request):  # noqa: R007
+        return StapelResponse(self.get_response_serializer_class()(capabilities_to_dto()))
 
 
 @extend_schema(tags=["Recordings"])

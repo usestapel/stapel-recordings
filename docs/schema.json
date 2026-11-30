@@ -655,6 +655,32 @@
         }
       }
     },
+    "/recordings/api/v1/recordings/capabilities": {
+      "get": {
+        "operationId": "recordings_api_v1_recordings_capabilities_retrieve",
+        "description": "What this deployment does with a recording (``summaries``), so a\nclient draws only the surfaces that can work.\n\n**Permissions:** `IsNotAnonymousUser`",
+        "tags": [
+          "Recordings"
+        ],
+        "security": [
+          {
+            "JWTCookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordingCapabilitiesDTO"
+                }
+              }
+            },
+            "description": ""
+          }
+        }
+      }
+    },
     "/recordings/api/v1/recordings/upload-limits": {
       "get": {
         "operationId": "recordings_api_v1_recordings_upload_limits_retrieve",
@@ -1230,6 +1256,18 @@
           "expected_seconds",
           "reason",
           "recovered_seconds"
+        ]
+      },
+      "RecordingCapabilitiesDTO": {
+        "type": "object",
+        "description": "What this deployment does with a recording, readable by a client.\n\n``summaries`` is ``SUMMARIZE_ENABLED``: off means no recording will carry\na summary and the re-summarize endpoint answers 503, so a client hides the\nsummary surface instead of showing an empty card beside a button that\ncannot work.",
+        "properties": {
+          "summaries": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "summaries"
         ]
       },
       "RecordingDTO": {

@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.47.0] — 2026-11-30
+
+Minor. No migration. Contract: one new read.
+
+### Added — `GET /recordings/api/v1/recordings/capabilities`
+
+- `{"summaries": bool}`, from `SUMMARIZE_ENABLED`. Until now a client could
+  learn that a deployment has summaries switched off only from a `503` on a
+  re-summarize attempt, so a summary card and its button were drawn on a
+  deployment that would never fill them. Same door as the upload limits: an
+  account, not a guest session.
+
 ## [0.46.2] — 2026-11-30
 
 Patch. No migration.
