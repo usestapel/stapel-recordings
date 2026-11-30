@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.46.1] — 2026-11-30
+
+Patch. No migration.
+
+### Added — the transcribe stage can sign its audio URL for the internal address
+
+- `STAPEL_RECORDINGS["TRANSCRIBE_AUDIO_URL_ENDPOINT"]`: `"public"` (default,
+  unchanged) signs the URL handed to `llm.transcribe` for `S3_PUBLIC_URL`, which
+  a hosted ASR vendor fetches. `"internal"` signs it for `S3_ENDPOINT_URL`, for a
+  deployment whose ASR reads the audio from inside its own network. On a local
+  stack the public address is `http://localhost:8333`, which reaches nothing
+  from inside a container, so a local recording could never be transcribed.
+- `RecordingStorage.internal_get_url(key, *, expires_seconds)`: defaults to
+  `presigned_get_url`; `S3Backend` signs it with the internal endpoint. A
+  backend that already overrides `presigned_get_url` keeps working unchanged.
+
 ## [0.46.0] — 2026-11-29
 
 Minor. One migration (`0010_workspace_optional`: `workspace_id` nullable on

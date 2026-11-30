@@ -986,8 +986,13 @@ class TranscribeStage(Stage):
         # that starts late must still be able to fetch). W007 warns if it
         # does not.
         ttl = int(recordings_settings.TRANSCRIBE_AUDIO_URL_TTL_SECONDS)
+        internal = (
+            str(recordings_settings.TRANSCRIBE_AUDIO_URL_ENDPOINT).strip().lower()
+            == "internal"
+        )
+        sign = storage.internal_get_url if internal else storage.presigned_get_url
         payload = {
-            "audio_url": storage.presigned_get_url(storage_key, expires_seconds=ttl),
+            "audio_url": sign(storage_key, expires_seconds=ttl),
             "diarization": bool(recording.diarization_enabled),
             "timeout_seconds": int(recordings_settings.TRANSCRIBE_TIMEOUT_SECONDS),
             **identity_payload(recording),

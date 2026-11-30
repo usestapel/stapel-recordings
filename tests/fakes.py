@@ -41,6 +41,9 @@ class FakeStorage(RecordingStorage):
         # player or to a redirect, and both refuse an unknown scheme.
         return f"https://fake.invalid/get/{key}?expires_in={int(expires_seconds)}"
 
+    def internal_get_url(self, key, *, expires_seconds=3600):
+        return f"http://fake-internal:8333/get/{key}?expires_in={int(expires_seconds)}"
+
     def head_object(self, key):
         if key in _STORE:
             return True, len(_STORE[key])

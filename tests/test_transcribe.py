@@ -61,6 +61,21 @@ def test_consumer_drains_and_calls_llm_transcribe(use_fakes, make_recording, stu
     assert Segment.objects.filter(recording=r).count() == 2
 
 
+def test_internal_endpoint_signs_the_audio_url_for_the_internal_address(
+    use_fakes, make_recording, stub_transcribe, stub_summarize, drain, settings
+):
+    """TRANSCRIBE_AUDIO_URL_ENDPOINT="internal": the reader is inside the
+    deployment's network, so the URL comes from internal_get_url."""
+    settings.STAPEL_RECORDINGS = {
+        **getattr(settings, "STAPEL_RECORDINGS", {}),
+        "TRANSCRIBE_AUDIO_URL_ENDPOINT": "internal",
+    }
+    r, session = _seed_uploaded(make_recording)
+    services.finalize_upload(session=session, file_size_bytes=5)
+    drain()
+    assert stub_transcribe.calls[0]["audio_url"].startswith("http://fake-internal:8333/get/")
+
+
 def test_transcribe_persists_words_from_word_level_only(make_recording, stub_transcribe):
     """A provider returning word-level output only is grouped into
     utterances by speaker."""

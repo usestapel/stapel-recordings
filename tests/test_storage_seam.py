@@ -62,3 +62,20 @@ def test_backend_swap_via_setting():
         backend.put_bytes("k", b"x")
         assert backend.get_bytes("k") == b"x"
         assert backend.presigned_get_url("k").startswith("https://fake.invalid/get/")
+
+
+def test_s3_internal_get_url_signs_for_the_internal_endpoint(settings):
+    pytest.importorskip("boto3")
+    from stapel_recordings.storage import S3Backend
+
+    settings.STAPEL_RECORDINGS = {
+        **getattr(settings, "STAPEL_RECORDINGS", {}),
+        "S3_ENDPOINT_URL": "http://s3:8333",
+        "S3_PUBLIC_URL": "http://localhost:8333",
+        "S3_ACCESS_KEY": "k",
+        "S3_SECRET_KEY": "s",
+        "S3_BUCKET": "b",
+    }
+    backend = S3Backend()
+    assert backend.presigned_get_url("a/b").startswith("http://localhost:8333/b/a/b?")
+    assert backend.internal_get_url("a/b").startswith("http://s3:8333/b/a/b?")

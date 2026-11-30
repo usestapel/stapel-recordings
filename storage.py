@@ -83,6 +83,15 @@ class RecordingStorage(ABC):
     @abstractmethod
     def presigned_get_url(self, key: str, *, expires_seconds: int = 3600) -> str: ...
 
+    def internal_get_url(self, key: str, *, expires_seconds: int = 3600) -> str:
+        """A GET URL for a reader inside the deployment's network.
+
+        Same as :meth:`presigned_get_url` unless the backend has a separate
+        internal endpoint (``S3Backend``: ``S3_ENDPOINT_URL`` rather than
+        ``S3_PUBLIC_URL``).
+        """
+        return self.presigned_get_url(key, expires_seconds=expires_seconds)
+
     # ── Objects ──────────────────────────────────────────────────────
     @abstractmethod
     def head_object(self, key: str) -> tuple[bool, Optional[int]]: ...
@@ -364,6 +373,13 @@ class S3Backend(RecordingStorage):
 
     def presigned_get_url(self, key, *, expires_seconds=3600):
         return self._client(True).generate_presigned_url(
+            "get_object",
+            Params={"Bucket": self._bucket(), "Key": key},
+            ExpiresIn=expires_seconds,
+        )
+
+    def internal_get_url(self, key, *, expires_seconds=3600):
+        return self._client(False).generate_presigned_url(
             "get_object",
             Params={"Bucket": self._bucket(), "Key": key},
             ExpiresIn=expires_seconds,
