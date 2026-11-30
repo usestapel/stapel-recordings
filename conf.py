@@ -404,11 +404,12 @@ DEFAULTS = {
         # behind other work) must still be able to fetch. W007 warns if it
         # does not.
         "TRANSCRIBE_AUDIO_URL_TTL_SECONDS": 60 * 60,
-        # Which address the presigned audio URL handed to ``llm.transcribe``
-        # is signed for. "public" (default) = S3_PUBLIC_URL: a hosted ASR
-        # vendor fetches it from the internet. "internal" = S3_ENDPOINT_URL:
-        # the audio is fetched from inside the deployment's network (a local
-        # engine behind stapel-agent), where the public address — on a laptop
+        # Which address the presigned URLs handed to ``llm.transcribe`` (the
+        # audio GET and the transcript-handoff PUT) are signed for. "public"
+        # (default) = S3_PUBLIC_URL: a hosted ASR vendor reaches them from the
+        # internet. "internal" = S3_ENDPOINT_URL: the ASR reads and writes from
+        # inside the deployment's network (a local engine behind
+        # stapel-agent), where the public address — on a laptop
         # ``http://localhost:8333`` — reaches nothing.
         "TRANSCRIBE_AUDIO_URL_ENDPOINT": "public",
         # Does the transcribe stage hand ``llm.transcribe`` a presigned PUT

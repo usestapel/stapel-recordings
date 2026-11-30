@@ -1047,7 +1047,8 @@ class TranscribeStage(Stage):
         # broker in front of it (see storage.signs_put_urls).
         if transcript_handoff_enabled():
             key = handoff_key(recording)
-            payload["transcript_put_url"] = storage.presigned_put_url(
+            sign_put = storage.internal_put_url if internal else storage.presigned_put_url
+            payload["transcript_put_url"] = sign_put(
                 key, expires_seconds=ttl, content_type="application/json"
             )
             payload["transcript_key"] = key

@@ -74,6 +74,7 @@ def test_internal_endpoint_signs_the_audio_url_for_the_internal_address(
     services.finalize_upload(session=session, file_size_bytes=5)
     drain()
     assert stub_transcribe.calls[0]["audio_url"].startswith("http://fake-internal:8333/get/")
+    assert stub_transcribe.calls[0]["transcript_put_url"].startswith("http://fake-internal:8333/put/")
 
 
 def test_transcribe_persists_words_from_word_level_only(make_recording, stub_transcribe):

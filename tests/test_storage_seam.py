@@ -79,3 +79,5 @@ def test_s3_internal_get_url_signs_for_the_internal_endpoint(settings):
     backend = S3Backend()
     assert backend.presigned_get_url("a/b").startswith("http://localhost:8333/b/a/b?")
     assert backend.internal_get_url("a/b").startswith("http://s3:8333/b/a/b?")
+    assert backend.presigned_put_url("a/b").startswith("http://localhost:8333/b/a/b?")
+    assert backend.internal_put_url("a/b").startswith("http://s3:8333/b/a/b?")

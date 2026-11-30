@@ -44,6 +44,9 @@ class FakeStorage(RecordingStorage):
     def internal_get_url(self, key, *, expires_seconds=3600):
         return f"http://fake-internal:8333/get/{key}?expires_in={int(expires_seconds)}"
 
+    def internal_put_url(self, key, *, expires_seconds=900, content_type=None):
+        return f"http://fake-internal:8333/put/{key}"
+
     def head_object(self, key):
         if key in _STORE:
             return True, len(_STORE[key])

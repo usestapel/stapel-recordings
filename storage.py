@@ -92,6 +92,18 @@ class RecordingStorage(ABC):
         """
         return self.presigned_get_url(key, expires_seconds=expires_seconds)
 
+    def internal_put_url(
+        self, key: str, *, expires_seconds: int = 900, content_type: Optional[str] = None
+    ) -> str:
+        """A PUT URL for a writer inside the deployment's network.
+
+        Same as :meth:`presigned_put_url` unless the backend has a separate
+        internal endpoint.
+        """
+        return self.presigned_put_url(
+            key, expires_seconds=expires_seconds, content_type=content_type
+        )
+
     # ── Objects ──────────────────────────────────────────────────────
     @abstractmethod
     def head_object(self, key: str) -> tuple[bool, Optional[int]]: ...
@@ -383,6 +395,14 @@ class S3Backend(RecordingStorage):
             "get_object",
             Params={"Bucket": self._bucket(), "Key": key},
             ExpiresIn=expires_seconds,
+        )
+
+    def internal_put_url(self, key, *, expires_seconds=900, content_type=None):
+        params = {"Bucket": self._bucket(), "Key": key}
+        if content_type:
+            params["ContentType"] = content_type
+        return self._client(False).generate_presigned_url(
+            "put_object", Params=params, ExpiresIn=expires_seconds
         )
 
     def head_object(self, key):

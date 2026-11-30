@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.46.2] — 2026-11-30
+
+Patch. No migration.
+
+### Fixed — "internal" also signs the transcript-handoff PUT
+
+- With `TRANSCRIBE_AUDIO_URL_ENDPOINT = "internal"`, 0.46.1 signed the audio
+  GET for the internal endpoint but still handed `llm.transcribe` a
+  transcript-handoff PUT signed for `S3_PUBLIC_URL`, so a local engine fetched
+  the audio, transcribed it, and failed to write the result
+  (`transcript_handoff_failed`). Both URLs now follow the setting.
+- `RecordingStorage.internal_put_url(key, *, expires_seconds, content_type)`:
+  defaults to `presigned_put_url`; `S3Backend` signs it with the internal
+  endpoint.
+
 ## [0.46.1] — 2026-11-30
 
 Patch. No migration.
