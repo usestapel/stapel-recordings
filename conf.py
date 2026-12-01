@@ -379,6 +379,11 @@ DEFAULTS = {
         # appending.
         "TRANSCRIPT_PAGE_SIZE": 200,
         "TRANSCRIPT_MAX_PAGE_SIZE": 1000,
+        # Page size / ceiling for the recordings list (GET /recordings) when
+        # the client opts into pages with ``anchor`` or ``limit``. Without
+        # either the list answers the plain array it always has.
+        "LIST_PAGE_SIZE": 50,
+        "LIST_MAX_PAGE_SIZE": 200,
 
         # ── Authorized media delivery (media.py, audit STORE-01) ──────
         # TTL of the presigned GET issued to an authorized OWNER request.

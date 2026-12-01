@@ -185,6 +185,8 @@ env var → default. Lazy; caches invalidate on `setting_changed`.
 | `JOB_POLL_INTERVAL_SECONDS` | `10` | value | `Retry-After` on a 202 that accepted background work |
 | `TRANSCRIPT_PAGE_SIZE` | `200` | value | Default page of the owner transcript read |
 | `TRANSCRIPT_MAX_PAGE_SIZE` | `1000` | value | Ceiling a client's `?limit=` is capped to |
+| `LIST_PAGE_SIZE` | `50` | value | Default page of the recordings list when the client pages it (`?anchor=` or `?limit=`) |
+| `LIST_MAX_PAGE_SIZE` | `200` | value | Ceiling a recordings-list `?limit=` is capped to |
 | `S3_*` | — | value | Config for the optional `S3Backend` |
 | `VECTOR` | see `DEFAULT_VECTOR` | **merge** (one nested level, via `vector_config()`) | Tuning block for the opt-in vector layer (below) |
 

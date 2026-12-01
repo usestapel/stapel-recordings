@@ -61,11 +61,11 @@ import uuid
 
 from django.http import HttpResponseRedirect
 from django.utils import timezone
-from drf_spectacular.utils import OpenApiParameter, extend_schema
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework.permissions import AllowAny
 from rest_framework.views import APIView
 from stapel_core.django.api.errors import StapelErrorResponse, StapelResponse, StapelServiceError
-from stapel_core.django.api.pagination import AnchorPagination
+from stapel_core.django.api.pagination import AnchorPagination, CreatedAtAnchorPagination
 from stapel_core.django.api.permissions import IsNotAnonymousUser
 
 from . import chunked, duplicates, media, pipeline, services, shares, stages
@@ -116,6 +116,7 @@ from .serializers import (
     MultipartMintResponseSerializer,
     MultipartStartRequestSerializer,
     MultipartStartResponseSerializer,
+    RecordingListResponseSerializer,
     RecordingSerializer,
     SharedRecordingSerializer,
     ShareUnlockRequestSerializer,
@@ -162,6 +163,29 @@ class TranscriptPagination(AnchorPagination):
 #: These views are plain ``APIView``s, so drf-spectacular never learns about
 #: a paginator they instantiate themselves — undeclared, the whole windowing
 #: dimension silently disappears from every generated client.
+class RecordingListPagination(CreatedAtAnchorPagination):
+    """The recordings list, newest first, keyed on ``(created_at, id)``.
+
+    Tie-safe: recordings imported in one batch share a ``created_at``, and a
+    page boundary inside that run must neither skip nor repeat one. The
+    anchor is the opaque string ``<created_at>~<id>``.
+    """
+
+    anchor_type = "string"
+
+    @property
+    def page_size(self):
+        return int(recordings_settings.LIST_PAGE_SIZE)
+
+    @property
+    def max_page_size(self):
+        return int(recordings_settings.LIST_MAX_PAGE_SIZE)
+
+
+#: The legacy, unpaged answer: newest first, at most this many rows.
+LIST_UNPAGED_CAP = 200
+
+
 TRANSCRIPT_PAGE_PARAMETERS = [
     OpenApiParameter(
         name="anchor",
@@ -351,6 +375,9 @@ class RecordingListCreateView(SerializerSeamMixin, APIView):
     response_serializer_class = CreateRecordingResponseSerializer
 
     @extend_schema(
+        # Pinned: the response is no longer a bare list, and spectacular would
+        # otherwise rename this operation and the detail read after it.
+        operation_id="recordings_api_v1_recordings_list",
         parameters=[
             OpenApiParameter(
                 name="workspace_id",
@@ -370,8 +397,44 @@ class RecordingListCreateView(SerializerSeamMixin, APIView):
                 "opaque resource_key references. A missing/forged key yields an "
                 "empty listing.",
             ),
+            OpenApiParameter(
+                name="anchor",
+                type=str,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Opaque page anchor: the previous page's "
+                "next_anchor (or prev_anchor). Presence of anchor or limit "
+                "switches the answer to the paged envelope. A malformed "
+                "anchor is a 400.",
+            ),
+            OpenApiParameter(
+                name="limit",
+                type=int,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Recordings per page (default LIST_PAGE_SIZE, "
+                "capped at LIST_MAX_PAGE_SIZE). Presence of anchor or limit "
+                "switches the answer to the paged envelope.",
+            ),
+            OpenApiParameter(
+                name="direction",
+                type=str,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                enum=["next", "prev", "center"],
+                default="next",
+                description="Paged mode only: next = older recordings, prev = "
+                "newer, center = the window around the anchor.",
+            ),
         ],
-        responses={200: RecordingSerializer(many=True)},
+        responses={
+            200: OpenApiResponse(
+                response=RecordingListResponseSerializer,
+                description="Without anchor and limit: a plain array, newest "
+                "first, at most 200 recordings. With either: one page of the "
+                "anchor envelope; follow next_anchor while has_next.",
+            )
+        },
     )
     def get(self, request):  # noqa: R007
         workspace_id = request.query_params.get("workspace_id")
@@ -401,8 +464,15 @@ class RecordingListCreateView(SerializerSeamMixin, APIView):
             # Missing/forged/tampered token → matches nothing (empty listing).
             qs = qs.filter(pk=recording_id) if recording_id else qs.none()
 
-        rows = qs.order_by("-created_at")[:200]
-        return StapelResponse(RecordingSerializer([recording_to_dto(r) for r in rows], many=True))
+        params = request.query_params
+        if "anchor" not in params and "limit" not in params:
+            rows = qs.order_by("-created_at")[:LIST_UNPAGED_CAP]
+            return StapelResponse(RecordingSerializer([recording_to_dto(r) for r in rows], many=True))
+
+        paginator = RecordingListPagination()
+        page = paginator.paginate_queryset(qs, request, self)
+        items = RecordingSerializer([recording_to_dto(r) for r in page], many=True).data
+        return paginator.get_paginated_response(items)
 
     @extend_schema(request=CreateRecordingRequestSerializer, responses={201: CreateRecordingResponseSerializer})
     def post(self, request):  # noqa: R007

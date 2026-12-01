@@ -13,6 +13,36 @@
         "parameters": [
           {
             "in": "query",
+            "name": "anchor",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque page anchor: the previous page's next_anchor (or prev_anchor). Presence of anchor or limit switches the answer to the paged envelope. A malformed anchor is a 400."
+          },
+          {
+            "in": "query",
+            "name": "direction",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "center",
+                "next",
+                "prev"
+              ],
+              "default": "next"
+            },
+            "description": "Paged mode only: next = older recordings, prev = newer, center = the window around the anchor."
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Recordings per page (default LIST_PAGE_SIZE, capped at LIST_MAX_PAGE_SIZE). Presence of anchor or limit switches the answer to the paged envelope."
+          },
+          {
+            "in": "query",
             "name": "resource_key",
             "schema": {
               "type": "string"
@@ -44,14 +74,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/RecordingDTO"
-                  }
+                  "$ref": "#/components/schemas/RecordingListResponse"
                 }
               }
             },
-            "description": ""
+            "description": "Without anchor and limit: a plain array, newest first, at most 200 recordings. With either: one page of the anchor envelope; follow next_anchor while has_next."
           },
           "403": {
             "content": {
@@ -2212,6 +2239,56 @@
           "transcript_storage_key",
           "word_count",
           "workspace_id"
+        ]
+      },
+      "RecordingListResponse": {
+        "oneOf": [
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecordingDTO"
+            }
+          },
+          {
+            "$ref": "#/components/schemas/RecordingPage"
+          }
+        ]
+      },
+      "RecordingPage": {
+        "type": "object",
+        "description": "One page of the recordings list, newest first.\n\nReturned when the request carries ``anchor`` or ``limit``. The anchor is\nan opaque string (``<created_at>~<id>``): echo ``next_anchor`` back as\n``anchor`` until ``has_next`` is false to walk the complete list.",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecordingDTO"
+            }
+          },
+          "next_anchor": {
+            "type": "string",
+            "nullable": true
+          },
+          "prev_anchor": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_next": {
+            "type": "boolean"
+          },
+          "has_prev": {
+            "type": "boolean"
+          },
+          "count": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "has_next",
+          "has_prev",
+          "items",
+          "next_anchor",
+          "prev_anchor"
         ]
       },
       "ShareUnlockDTO": {

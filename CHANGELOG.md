@@ -1,5 +1,27 @@
 # Changelog
 
+## [Unreleased]
+
+Minor. No migration. Contract: `GET /recordings` gains an opt-in paged answer.
+Requires the stapel-core release with tie-safe anchor pagination
+(`stapel-core>=<CORE_VERSION_TBD>`: the floor in `pyproject.toml` is raised
+when that version is published).
+
+### Added — the recordings list can be walked to the end
+
+- `GET /recordings` without `anchor` and `limit` is unchanged: a plain array,
+  newest first, at most 200. With either, it answers the core anchor envelope
+  `{items, next_anchor, prev_anchor, has_next, has_prev, count}`, newest
+  first, keyed on `(created_at, id)`; follow `next_anchor` while `has_next`
+  to reach every recording. Recordings that share a `created_at` are each
+  returned exactly once. The anchor is an opaque string; a malformed one is
+  a 400. Scoping (owner, `workspace_id`, `resource_key`, `RECORDING_POLICY`)
+  is the same in both modes.
+- Settings `LIST_PAGE_SIZE` (50) and `LIST_MAX_PAGE_SIZE` (200).
+- Schema: the 200 response is `RecordingListResponse` = `oneOf` (array of
+  `RecordingDTO`, `RecordingPage`); the operation id stays
+  `recordings_api_v1_recordings_list`.
+
 ## [0.47.0] — 2026-11-30
 
 Minor. No migration. Contract: one new read.

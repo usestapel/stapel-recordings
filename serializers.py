@@ -1,4 +1,5 @@
 """Serializers for the stapel-recordings API."""
+from drf_spectacular.extensions import OpenApiSerializerExtension
 from rest_framework import serializers
 from stapel_core.django.api.serializers import StapelDataclassSerializer
 
@@ -187,6 +188,42 @@ class TranscriptPageSerializer(serializers.Serializer):
     has_next = serializers.BooleanField()
     has_prev = serializers.BooleanField()
     count = serializers.IntegerField()
+
+
+class RecordingPageSerializer(serializers.Serializer):
+    """One page of the recordings list, newest first.
+
+    Returned when the request carries ``anchor`` or ``limit``. The anchor is
+    an opaque string (``<created_at>~<id>``): echo ``next_anchor`` back as
+    ``anchor`` until ``has_next`` is false to walk the complete list.
+    """
+
+    items = RecordingSerializer(many=True)
+    next_anchor = serializers.CharField(allow_null=True)
+    prev_anchor = serializers.CharField(allow_null=True)
+    has_next = serializers.BooleanField()
+    has_prev = serializers.BooleanField()
+    count = serializers.IntegerField()
+
+
+class RecordingListResponseSerializer(serializers.Serializer):
+    """Schema-only: ``GET /recordings`` answers EITHER the legacy array of
+    recordings OR one :class:`RecordingPageSerializer` page, depending on
+    whether the request carries ``anchor``/``limit``. Never instantiated at
+    runtime; :class:`_RecordingListResponseSchema` maps it to that ``oneOf``.
+    """
+
+
+class _RecordingListResponseSchema(OpenApiSerializerExtension):
+    target_class = RecordingListResponseSerializer
+
+    def get_name(self, auto_schema=None, direction=None):
+        return "RecordingListResponse"
+
+    def map_serializer(self, auto_schema, direction):
+        item = auto_schema.resolve_serializer(RecordingSerializer, direction).ref
+        page = auto_schema.resolve_serializer(RecordingPageSerializer, direction).ref
+        return {"oneOf": [{"type": "array", "items": item}, page]}
 
 
 class SharedRecordingSerializer(StapelDataclassSerializer):
