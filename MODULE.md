@@ -385,6 +385,15 @@ either direction) is what adopts or reverts it. Measure before flipping —
 workspace_id=None, recording_ids=None, mode="hybrid"|"text"|"vector",
 limit=20) -> [SearchHit(segment_id, recording_id, score, snippet)]`.
 
+`search_recordings_with_total(...)` takes the same arguments and returns
+`SearchResult(hits, total, total_reason)`: the same hits, plus `total` = the
+exact number of matching segments before truncation in *text* mode (same
+scope and predicate as the hits, one shared definition), or `None` with
+`total_reason="unbounded_similarity"` in *vector* and *hybrid* modes, where
+cosine similarity ranks every embedded segment and no threshold defines a
+match set. Never an estimate. A separate function, so `search_recordings`
+keeps returning `list[SearchHit]`.
+
 - *text* — postgres FTS over `Segment.text`. Matching is `tsvector @@
   tsquery` and `ts_rank` only orders what matched: `ts_rank` answers
   `1e-20`, not `0`, for a multi-term query that matches nothing, so it is

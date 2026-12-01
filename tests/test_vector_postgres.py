@@ -229,3 +229,24 @@ def test_reembed_dry_run_calls_no_provider(embedded_recording, stub_embed):
     with override_settings(STAPEL_RECORDINGS=_VEC):
         call_command("recordings_reembed", "--dry-run")
     assert len(stub_embed.calls) == calls_before
+
+
+@pytest.mark.parametrize("mode", ["vector", "hybrid"])
+def test_similarity_modes_report_no_total_with_a_reason(embedded_recording, stub_embed, mode):
+    """Real pgvector: every embedded segment has a similarity, so there is no
+    finite match set; the result says so instead of counting the corpus."""
+    from stapel_recordings.vector.search import search_recordings_with_total
+
+    with override_settings(STAPEL_RECORDINGS=_VEC):
+        result = search_recordings_with_total("charlie delta", mode=mode, limit=1)
+    assert len(result.hits) == 1
+    assert result.total is None
+    assert result.total_reason == "unbounded_similarity"
+
+
+def test_fts_total_counts_matches_not_the_corpus(embedded_recording):
+    from stapel_recordings.vector.search import search_recordings_with_total
+
+    with override_settings(STAPEL_RECORDINGS=_VEC):
+        result = search_recordings_with_total("delta", mode="text", limit=5)
+    assert result.total == len(result.hits) == 1

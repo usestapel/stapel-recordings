@@ -22,6 +22,17 @@ when that version is published).
   `RecordingDTO`, `RecordingPage`); the operation id stays
   `recordings_api_v1_recordings_list`.
 
+### Added — a search total that is exact or says why it is absent
+
+- `stapel_recordings.vector.search.search_recordings_with_total(query, *,
+  workspace_id, recording_ids, mode, limit, user_id) -> SearchResult(hits,
+  total, total_reason)`. Text mode: `total` is the exact count of matching
+  segments before `limit` cuts the hits, over the same searchable, scoped
+  segments and the same predicate. Vector and hybrid modes: `total` is
+  `None` and `total_reason` is `"unbounded_similarity"` (no similarity
+  threshold exists, so there is no match set to count).
+- `search_recordings` is unchanged and still returns `list[SearchHit]`.
+
 ## [0.47.0] — 2026-11-30
 
 Minor. No migration. Contract: one new read.

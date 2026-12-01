@@ -97,6 +97,27 @@ class SearchHit:
     reranked: bool = False
 
 
+#: ``SearchResult.total_reason`` for vector and hybrid modes: every embedded
+#: segment in scope has a similarity to the query, and no threshold is
+#: applied, so "all matches" is the whole scoped corpus — not a count worth
+#: showing as a number of results.
+TOTAL_UNBOUNDED_SIMILARITY = "unbounded_similarity"
+
+
+@dataclass(frozen=True)
+class SearchResult:
+    """Hits plus how many segments matched before truncation.
+
+    ``total`` is exact or ``None``; never an estimate. When it is ``None``,
+    ``total_reason`` says why in a machine-readable word (today only
+    :data:`TOTAL_UNBOUNDED_SIMILARITY`); when it is exact, ``total_reason``
+    is ``None``."""
+
+    hits: list[SearchHit]
+    total: int | None
+    total_reason: str | None = None
+
+
 # ─── Pure pieces ───────────────────────────────────────────────────────
 
 
@@ -237,6 +258,53 @@ def search_recordings(
         for seg_id, score in fused
     ]
     return _apply_rerank(hits, query, cfg, identity=identity)[:limit]
+
+
+def search_recordings_with_total(
+    query: str,
+    *,
+    workspace_id=None,
+    recording_ids=None,
+    mode: str = "hybrid",
+    limit: int = 20,
+    user_id=None,
+) -> SearchResult:
+    """:func:`search_recordings` plus the number of matches before truncation.
+
+    Same arguments, same hits, same scoping. ``total``:
+
+    - ``"text"`` — the exact count of segments that match (the same
+      predicate the hits are taken from: ``tsvector @@ tsquery`` per
+      recording's FTS config on postgres, ``icontains`` elsewhere), over
+      the same searchable, scoped segments;
+    - ``"vector"`` / ``"hybrid"`` — ``None`` with ``total_reason``
+      :data:`TOTAL_UNBOUNDED_SIMILARITY`: cosine similarity ranks every
+      embedded segment, so there is no finite match set to count.
+
+    A separate function rather than a flag so ``search_recordings`` keeps
+    its ``list[SearchHit]`` return for every existing caller."""
+    hits = search_recordings(
+        query,
+        workspace_id=workspace_id,
+        recording_ids=recording_ids,
+        mode=mode,
+        limit=limit,
+        user_id=user_id,
+    )
+    if mode != "text":
+        return SearchResult(hits, None, TOTAL_UNBOUNDED_SIMILARITY)
+    query = (query or "").strip()
+    if not query:
+        return SearchResult(hits, 0)
+
+    from ..conf import vector_config
+
+    cfg = vector_config()
+    total = sum(
+        matches.count()
+        for matches in _text_matches(query, workspace_id, recording_ids, cfg)
+    )
+    return SearchResult(hits, total)
 
 
 # ─── Rerank stage (one path, post-fusion / post-text-ranking) ──────────
@@ -442,20 +510,21 @@ def _build_search_query(query: str, config: str, cfg: dict):
     return SearchQuery(query, config=config)
 
 
-def _text_arm(query, workspace_id, recording_ids, limit, cfg) -> list[SearchHit]:
+def _text_matches(query, workspace_id, recording_ids, cfg):
+    """The text arm's match sets: one queryset of matching segments per FTS
+    config (postgres), or one ``icontains`` queryset (elsewhere).
+
+    The single definition of "matches" for both the ranked hits and
+    :func:`search_recordings_with_total`, so the count can never disagree
+    with the hits about scope or predicate. Postgres querysets carry a
+    ``rank`` annotation for ordering."""
     from django.db import connection
 
     qs = _scoped_segments(workspace_id, recording_ids)
 
     if connection.vendor != "postgresql":
-        # Degraded text arm: substring match, uniform score, stable order.
-        rows = qs.filter(text__icontains=query).order_by(
-            "recording_id", "sequence_num"
-        )[:limit]
-        return [
-            SearchHit(row.id, row.recording_id, 1.0, make_snippet(row.text, query))
-            for row in rows
-        ]
+        # Degraded text arm: substring match, uniform score.
+        return [qs.filter(text__icontains=query)]
 
     from django.contrib.postgres.search import SearchRank, SearchVector
 
@@ -473,11 +542,11 @@ def _text_arm(query, workspace_id, recording_ids, limit, cfg) -> list[SearchHit]
     for rec_id, language in rec_qs.values_list("id", "language"):
         by_config.setdefault(_fts_config(language, cfg), []).append(rec_id)
 
-    hits: list[SearchHit] = []
+    matches = []
     for config, rec_ids in by_config.items():
         sq = _build_search_query(query, config, cfg)
         vector = SearchVector("text", config=config)
-        rows = (
+        matches.append(
             qs.filter(recording_id__in=rec_ids)
             .annotate(search=vector, rank=SearchRank(vector, sq))
             # `tsvector @@ tsquery` — the ONLY thing that decides whether a
@@ -490,8 +559,25 @@ def _text_arm(query, workspace_id, recording_ids, limit, cfg) -> list[SearchHit]
             # A larger threshold would be the same bug with a bigger
             # constant — it would also start cutting genuine faint matches.
             .filter(search=sq)
-            .order_by("-rank", "id")[:limit]
         )
+    return matches
+
+
+def _text_arm(query, workspace_id, recording_ids, limit, cfg) -> list[SearchHit]:
+    from django.db import connection
+
+    matches = _text_matches(query, workspace_id, recording_ids, cfg)
+
+    if connection.vendor != "postgresql":
+        rows = matches[0].order_by("recording_id", "sequence_num")[:limit]
+        return [
+            SearchHit(row.id, row.recording_id, 1.0, make_snippet(row.text, query))
+            for row in rows
+        ]
+
+    hits: list[SearchHit] = []
+    for matched in matches:
+        rows = matched.order_by("-rank", "id")[:limit]
         hits.extend(
             SearchHit(row.id, row.recording_id, float(row.rank), make_snippet(row.text, query))
             for row in rows
