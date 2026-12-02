@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.48.0] — 2026-12-02
 
 Minor. No migration. Contract: `GET /recordings` gains an opt-in paged answer.
 Requires the stapel-core release with tie-safe anchor pagination
