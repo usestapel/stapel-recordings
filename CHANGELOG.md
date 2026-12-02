@@ -4,8 +4,7 @@
 
 Minor. No migration. Contract: `GET /recordings` gains an opt-in paged answer.
 Requires the stapel-core release with tie-safe anchor pagination
-(`stapel-core>=<CORE_VERSION_TBD>`: the floor in `pyproject.toml` is raised
-when that version is published).
+(`stapel-core>=0.99.8`).
 
 ### Added — the recordings list can be walked to the end
 
