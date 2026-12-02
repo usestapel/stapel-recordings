@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.48.1] — 2026-12-02
+
+Patch. No migration, no behaviour change. Contract artifacts regenerated
+against stapel-core 0.100.0 (its new `error.403.delegation_scope` joins
+`docs/errors.json`, llms.txt and README counts); floor raised to
+`stapel-core>=0.100.0`.
+
 ## [0.48.0] — 2026-12-02
 
 Minor. No migration. Contract: `GET /recordings` gains an opt-in paged answer.

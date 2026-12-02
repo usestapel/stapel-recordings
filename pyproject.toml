@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "stapel-recordings"
-version = "0.48.0"
+version = "0.48.1"
 description = "Recording lifecycle and transcription for the Stapel framework"
 readme = "README.md"
 license = { text = "MIT" }
@@ -41,7 +41,9 @@ dependencies = [
     # apps.ready()), and 0.85.1 is where the provider bridge yields to it.
     # An older core has no such symbol, so it is an ImportError at startup.
     # 0.99.8: tie-safe anchor pagination, which the paged recordings list uses.
-    "stapel-core>=0.99.8,<1.0",
+    # 0.100.0: docs/errors.json carries core's error list, and the drift gate
+    # compares it with the installed core's.
+    "stapel-core>=0.100.0,<1.0",
 ]
 
 [project.urls]

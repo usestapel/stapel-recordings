@@ -1,8 +1,8 @@
-# stapel-recordings 0.48.0
+# stapel-recordings 0.48.1
 
 An audio service, not a video host. Recording lifecycle: upload of any media container (presigned single-PUT and multipart), from which the audio track is extracted, downmixed to mono and stored — the container itself is never kept and never served back — then a configurable processing pipeline (convert, transcribe, diarize, merge) producing a unified speaker-attributed transcript, optional automatic summaries, and a watchdog that recovers stuck or abandoned recordings. Storage therefore scales with hours of speech (~10.8 MB/hour at the default Opus profile), not with what the recording was made on.
 
-Contract: axes 1 · surface 89 · extension points 7 · operations 19 · error codes 67.
+Contract: axes 1 · surface 89 · extension points 7 · operations 19 · error codes 68.
 Generated from docs/capabilities.json by `stapel-llms-txt` — do not edit; drift-gated by `make contract-check`.
 
 ## Configuration axes — what a product switches on
@@ -265,7 +265,7 @@ Paths are relative to `/recordings/api/v1/`.
 - GET /shares/{link_token} — recordings_api_v1_shares_retrieve
 - POST /shares/{link_token}/unlock — recordings_api_v1_shares_unlock_create
 
-## Error codes (67) — the StapelError envelope
+## Error codes (68) — the StapelError envelope
 Render `t(code, params)`; branch UX on the remediation. Localized text lives in docs/errors.<lang>.md, not here.
 - error.400.bad_request [400] fix_input
 - error.400.captcha_invalid [400] retry
@@ -294,6 +294,7 @@ Render `t(code, params)`; branch UX on the remediation. Localized text lives in 
 - error.401.unauthorized [401] reauthenticate
 - error.402.payment_required [402] retry
 - error.402.recording_payment_required [402] retry
+- error.403.delegation_scope [403] bug
 - error.403.forbidden [403] retry
 - error.403.network_blocked [403] contact_support
 - error.403.recording_action_denied [403] retry
