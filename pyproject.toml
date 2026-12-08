@@ -43,7 +43,7 @@ dependencies = [
     # 0.99.8: tie-safe anchor pagination, which the paged recordings list uses.
     # 0.100.0: docs/errors.json carries core's error list, and the drift gate
     # compares it with the installed core's.
-    "stapel-core>=0.100.0,<1.0",
+    "stapel-core>=0.99.8,<1.0",
 ]
 
 [project.urls]
