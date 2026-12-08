@@ -1,6 +1,10 @@
 # Changelog
 
-## [Unreleased]
+## [0.48.2] — 2026-12-09
+
+Patch. No migration, no schema change. Floor back to `stapel-core>=0.99.8`:
+nothing here needs 0.100 at runtime (the 0.48.1 raise followed a
+regeneration).
 
 ### Fixed — a valid MP3 no longer fails `convert` on its temp file's name
 
