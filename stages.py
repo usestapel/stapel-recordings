@@ -537,6 +537,22 @@ class ConvertStage(Stage):
 
         return probe_summary(path)
 
+    def _name_source(self, recording, path: str) -> str:
+        from .normalize import SOURCE_HEAD_BYTES, source_temp_name
+
+        try:
+            with open(path, "rb") as fh:
+                head = fh.read(SOURCE_HEAD_BYTES)
+            named = os.path.join(
+                os.path.dirname(path),
+                source_temp_name(recording.file_storage_key, head),
+            )
+            if named != path:
+                os.replace(path, named)
+            return named
+        except OSError:
+            return path
+
     def _store_probe(self, recording, path: str) -> None:
         try:
             probe = self.probe_source(recording, path)
@@ -575,13 +591,18 @@ class ConvertStage(Stage):
         except NormalizeFatal as exc:
             raise StageFatal(exc.reason, exc.detail) from exc
         workdir = tempfile.mkdtemp(prefix="rec-convert-")
-        raw_path = os.path.join(workdir, "raw.bin")
+        raw_path = os.path.join(workdir, "raw")
         out_path = os.path.join(workdir, f"normalized{profile.ext}")
         try:
             try:
                 storage.download_to_file(recording.file_storage_key, raw_path)
             except Exception as exc:  # transient object-store failure
                 raise StageRetryable("download_failed", str(exc)) from exc
+
+            # Named for what the bytes are: a ``.bin`` name makes ffprobe
+            # read some valid MP3s as text art. Every later reader of the
+            # source takes this path.
+            raw_path = self._name_source(recording, raw_path)
 
             # Saved BEFORE the conversion: with audio-only ingest the source
             # is deleted below, and a conversion that fails is exactly the

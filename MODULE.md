@@ -145,6 +145,8 @@ The five built-ins:
 
 **Damaged sources.** When the normalizer refuses an MP4/M4A whose `moov` runs past the end of the file, `convert` rebuilds the AAC-LC head the surviving sample sizes cover (`salvage.py`), requires it to decode strictly, and sends it through the same normalizer. The recording then reports `partial_source` and keeps its upload. Switch: `SALVAGE_DAMAGED_SOURCE`; seam: `ConvertStage.salvage_source`.
 
+**Source file name.** The downloaded upload is named `raw.<ext>` by `normalize.source_temp_name` (container magic, else the allowlisted extension of the storage key, else `raw`), never `raw.bin`: ffprobe treats the name as a format hint. `NORMALIZER`, `probe_source` and `salvage_source` all receive that path.
+
 ### Settings — `STAPEL_RECORDINGS` namespace (`conf.py`)
 
 Resolution per key: `settings.STAPEL_RECORDINGS[key]` → flat Django setting →

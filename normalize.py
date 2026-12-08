@@ -56,6 +56,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import shutil
 import subprocess
 import threading
@@ -346,6 +347,51 @@ def _run_ffmpeg(src: str, dst: str, *, max_duration_seconds: Optional[float] = N
         raise _process_failure("ffmpeg", proc.returncode, stderr)
 
 
+#: Leading bytes that name a container unambiguously: ``(offset, magic,
+#: extension)``. Checked in order; ``ID3`` is deliberately absent (a tag
+#: fronts MP3, AAC, FLAC and WAV alike).
+_SOURCE_MAGIC: tuple[tuple[int, bytes, str], ...] = (
+    (0, b"OggS", "ogg"),
+    (0, b"fLaC", "flac"),
+    (0, b"\x1a\x45\xdf\xa3", "webm"),
+    (0, b"#!AMR", "amr"),
+    (0, b"\x30\x26\xb2\x75", "wma"),
+    (4, b"ftyp", "mp4"),
+)
+
+_EXT_SHAPE = re.compile(r"^[a-z0-9]{1,5}$")
+
+SOURCE_HEAD_BYTES = 16
+
+
+def source_temp_name(storage_key: str, head: bytes) -> str:
+    """The file name the downloaded upload is given for ffmpeg/ffprobe.
+
+    The container's extension is a probe hint: a ``.bin`` name makes
+    ffprobe's text-art demuxer outscore a valid MP3 whose ID3 tag is large,
+    so the name must never be one ffmpeg reads as a different format. In
+    order: the extension the leading bytes prove, then the extension of the
+    storage key (already checked against ``UPLOAD_EXTENSION_ALLOWLIST`` at
+    upload and re-checked here), else no extension at all. The result is
+    always ``raw`` or ``raw.<[a-z0-9]{1,5}>`` from a fixed allowlist, so
+    nothing a client chose can reach the path.
+    """
+    for offset, magic, ext in _SOURCE_MAGIC:
+        if head[offset:offset + len(magic)] == magic:
+            return f"raw.{ext}"
+    if head[:4] == b"RIFF" and head[8:12] == b"WAVE":
+        return "raw.wav"
+    if head[:4] == b"FORM" and head[8:12] in (b"AIFF", b"AIFC"):
+        return "raw.aiff"
+    base = str(storage_key or "").rsplit("/", 1)[-1]
+    _, dot, ext = base.rpartition(".")
+    ext = ext.lower()
+    allowed = {str(e).lower() for e in (recordings_settings.UPLOAD_EXTENSION_ALLOWLIST or [])}
+    if dot and _EXT_SHAPE.match(ext) and ext in allowed:
+        return f"raw.{ext}"
+    return "raw"
+
+
 PROBE_MAX_STREAMS = 8
 
 
@@ -547,4 +593,5 @@ __all__ = [
     "ffmpeg_normalize",
     "passthrough_normalize",
     "probe_duration",
+    "source_temp_name",
 ]
