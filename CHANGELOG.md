@@ -41,9 +41,9 @@ regeneration).
 ### Fixed — a valid MP3 no longer fails `convert` on its temp file's name
 
 The convert stage downloaded the upload to `raw.bin`, and ffprobe takes the
-file name as a hint: for some valid MP3s (a large ID3v2.3 tag) the `.bin`
-name made its text-art demuxer win, the probe failed with `Picture size ...
-is invalid`, and the recording ended in `ffprobe_failed`. The copy is now
+file name as a hint: for some valid MP3s the `.bin` extension made its
+text-art demuxer win, the probe failed with `Picture size ... is invalid`,
+and the recording ended in `ffprobe_failed`. The extension was the cause. The copy is now
 named from the bytes it holds (`normalize.source_temp_name`: container magic
 first, then the allowlisted extension of the storage key, else no extension),
 and every reader of it (probe summary, normalizer, salvage) takes that path.
