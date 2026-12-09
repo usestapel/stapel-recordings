@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.48.3] — 2026-12-09
 
 Patch. No migration, no schema change.
 
