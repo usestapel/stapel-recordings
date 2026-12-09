@@ -549,13 +549,20 @@ and passes each reply to `record_metering(recording, name, reply)`.
   in the same transaction as the success events, so a duplicate delivery of
   a completed stage is a total no-op: no re-run, and crucially **no
   re-emit** of `recording.stage_completed`/`recording.stage` with fresh
-  event_ids (safe to hang billing on `stage_completed`).
+  event_ids (safe to hang billing on `stage_completed`). Once every listed
+  stage has completed, any `recording.stage` delivery finalizes (once — the
+  terminal status guards the rest), so a finalize that rolled back is
+  finished by the reconcile re-drive or a replay of the parked event.
 - **DLQ** — a `StageFatal` (or retries exhausted) sets `status=error` and
   emits `recording.failed`. `error` is **terminal for deliveries**: a
   redelivered event never resurrects a DLQ'd recording. The only way back
   is the explicit **`pipeline.retry_recording(recording_id)`** transition
   (`error → queued`, resumes at the first not-yet-completed stage) — expose
-  it from an app-layer endpoint or admin action.
+  it from an app-layer endpoint or admin action. It (and
+  `resume_after_payment`) stamps `workflow_state["pipeline"]["resumed_at"]`;
+  `processing_latency_ms` is measured from the later of `started_at` and
+  `resumed_at`, so time spent failed or unpaid is not counted, and it is
+  capped at the column's 32-bit maximum.
 - **Run identity** — every pipeline run carries a `run_id` (uuid) and a
   monotonic `attempt`, minted when the run starts and kept in
   `workflow_state["pipeline"]` beside the cursor. Both travel in

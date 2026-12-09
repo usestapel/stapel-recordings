@@ -1,5 +1,37 @@
 # Changelog
 
+## [Unreleased]
+
+Patch. No migration, no schema change.
+
+### Fixed — a resumed run older than ~24.8 days no longer fails at finalize
+
+`processing_latency_ms` was measured from the run's original
+`pipeline.started_at`, and `retry_recording` keeps that start (same run, same
+`run_id`). A recording resumed a month after it failed therefore finished
+every stage and then tried to store ~2.5e9 ms in a 32-bit integer column:
+PostgreSQL refused the finalize UPDATE (`integer out of range`), the
+`recording.stage` delivery was retried and parked, and the recording stayed
+in its last stage status with every stage done. SQLite does not enforce the
+range, which is why the suite never saw it.
+
+- `retry_recording` and `resume_after_payment` stamp
+  `workflow_state["pipeline"]["resumed_at"]`; the latency is measured from
+  the later of `started_at` and `resumed_at`, so time spent failed or unpaid
+  is not counted as processing. `reprocess_recording` (a new run) clears it.
+- The written value is bounded to `[0, 2**31 - 1]` (a warning is logged when
+  it is capped): a telemetry number can no longer fail the terminal
+  transition.
+- Once every listed stage has completed, any `recording.stage` delivery
+  finalizes. Before, the reconcile watchdog re-drove such a recording with
+  the last stage's index, which the duplicate guard dropped; after
+  `RECONCILE_MAX_REDRIVES` passes the recording was failed as
+  `reconcile_exhausted`. A recording left in this state by the defect is
+  finished by the next reconcile pass, by replaying its parked
+  `recording.stage` event, or — if it was already failed — by
+  `retry_recording`. Finalize stays exactly-once: the failed attempts rolled
+  back with their transaction and emitted nothing.
+
 ## [0.48.2] — 2026-12-09
 
 Patch. No migration, no schema change. Floor back to `stapel-core>=0.99.8`:

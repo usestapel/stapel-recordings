@@ -339,11 +339,16 @@ def run_stage(recording_id: str, stage_index: int) -> None:
             return
 
         next_index, recompute = _next_pending(recording, pipeline)
+        if next_index is None:
+            # Every listed stage has completed, so whatever index this
+            # delivery names, finalizing is the only work left. Checked before
+            # the duplicate guard: a finalize that rolled back leaves exactly
+            # this state, and the watchdog re-drives it with the last stage's
+            # index, which the guard alone would drop for ever.
+            _finalize(recording)
+            return
         if not recompute and stage_index <= _completed_index(recording):
             return  # duplicate delivery of an already-completed stage — no-op
-        if next_index is None:
-            _finalize(recording)  # every listed stage has completed
-            return
         stage_name = pipeline[next_index]
 
         started = (recording.workflow_state or {}).get("pipeline", {}).get("stage")
@@ -565,7 +570,8 @@ def retry_recording(recording_id: str) -> bool:
 
     The run identity is deliberately KEPT: resuming a failed run is the same
     run, and a consumer that meters on ``recording.completed`` must charge
-    once for a run that needed a retry to finish, not twice."""
+    once for a run that needed a retry to finish, not twice. ``resumed_at``
+    is stamped, so the run's latency is measured from this resume."""
     with transaction.atomic():
         try:
             recording = Recording.objects.select_for_update().get(pk=recording_id)
@@ -580,9 +586,10 @@ def retry_recording(recording_id: str) -> bool:
                 "retry_recording: recording %s not retried (%s)", recording_id, refusal
             )
             return False
+        _mark_resumed(recording)
         recording.status = RecordingStatus.QUEUED
         recording.retry_count = 0
-        recording.save(update_fields=["status", "retry_count", "updated_at"])
+        recording.save(update_fields=["status", "retry_count", "workflow_state", "updated_at"])
         events.emit_stage(recording.id, _completed_index(recording) + 1)
     logger.info("pipeline: recording %s requeued for retry", recording_id)
     return True
@@ -664,6 +671,7 @@ def resume_after_payment(recording_id: str) -> bool:
         if parked is not None:
             state["paid_for"] = {**parked, "paid_at": timezone.now().isoformat()}
         recording.workflow_state = state
+        _mark_resumed(recording)
         recording.status = RecordingStatus.QUEUED
         recording.retry_count = 0
         recording.save(
@@ -727,6 +735,7 @@ def reprocess_recording(recording_id: str) -> bool:
         pl.pop("ctx", None)
         pl.pop("stage", None)
         pl.pop("stage_index", None)
+        pl.pop("resumed_at", None)
         pl["reprocess_at"] = timezone.now().isoformat()
         # A new run, and it must say so: new run_id, next attempt.
         pl["run_id"] = str(uuid.uuid4())
@@ -777,16 +786,52 @@ def _finalize(recording: Recording) -> None:
     logger.info("pipeline: recording %s completed", recording.id)
 
 
+#: Largest value ``processing_latency_ms`` holds: a 32-bit ``IntegerField``
+#: on every database Django supports (about 24.8 days in milliseconds).
+LATENCY_MS_MAX = 2**31 - 1
+
+
 def _run_latency_ms(recording: Recording) -> int | None:
-    """Start of this run (``workflow_state.pipeline.started_at``) to now, or
-    ``None`` when the run's start was never recorded."""
+    """Milliseconds from the latest entry of this run into the pipeline to now.
+
+    The entry is the run's start (``pipeline.started_at``) or, when the run
+    was put back after an error or a top-up, that resume
+    (``pipeline.resumed_at``): the number describes processing, and the time
+    a run sat failed or unpaid is not processing. ``None`` when no start was
+    recorded.
+
+    Bounded to ``[0, LATENCY_MS_MAX]``: it is written in the same save as the
+    terminal transition, and a telemetry number the column cannot hold must
+    never be the reason a finished recording stays unfinished.
+    """
     from django.utils.dateparse import parse_datetime
 
-    raw = _pipeline_meta(recording).get("started_at")
-    started = parse_datetime(str(raw)) if raw else None
-    if started is None:
+    meta = _pipeline_meta(recording)
+    entries = [
+        parse_datetime(str(meta[key]))
+        for key in ("started_at", "resumed_at")
+        if meta.get(key)
+    ]
+    entries = [entry for entry in entries if entry is not None]
+    if not entries:
         return None
-    return max(0, int((timezone.now() - started).total_seconds() * 1000))
+    elapsed = int((timezone.now() - max(entries)).total_seconds() * 1000)
+    if elapsed > LATENCY_MS_MAX:
+        logger.warning(
+            "pipeline: recording %s latency %d ms exceeds the column; stored as %d",
+            recording.id, elapsed, LATENCY_MS_MAX,
+        )
+    return min(max(0, elapsed), LATENCY_MS_MAX)
+
+
+def _mark_resumed(recording: Recording) -> None:
+    """Stamp ``pipeline.resumed_at`` (in memory): the run re-enters the
+    pipeline now, and :func:`_run_latency_ms` measures from here."""
+    state = dict(recording.workflow_state or {})
+    pl = dict(state.get("pipeline") or {})
+    pl["resumed_at"] = timezone.now().isoformat()
+    state["pipeline"] = pl
+    recording.workflow_state = state
 
 
 def close_recording(recording_id: str, *, reason: str, detail=None) -> bool:
