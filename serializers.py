@@ -19,6 +19,7 @@ from .dto import (
     UploadLookupDTO,
     UploadSessionDTO,
 )
+from .schema_fields import ByteSizeField
 
 
 class RecordingSerializer(StapelDataclassSerializer):
@@ -108,7 +109,7 @@ _SHA256_HEX = r"^[0-9a-f]{64}$"
 
 
 class MultipartStartRequestSerializer(serializers.Serializer):
-    file_size_bytes = serializers.IntegerField(min_value=1)
+    file_size_bytes = ByteSizeField(min_value=1)
     content_type = serializers.CharField(max_length=255, required=False, allow_blank=True)
     # Names the object key's extension; defaults to the recording's upload
     # session key, else the declared content_type.
@@ -161,7 +162,7 @@ class UploadLookupSerializer(StapelDataclassSerializer):
 
 
 class FinalizeUploadRequestSerializer(serializers.Serializer):
-    file_size_bytes = serializers.IntegerField(required=False, min_value=0)
+    file_size_bytes = ByteSizeField(required=False, min_value=0)
 
 
 class TranscriptSegmentSerializer(StapelDataclassSerializer):

@@ -35,7 +35,8 @@
       "type": [
         "integer",
         "null"
-      ]
+      ],
+      "format": "int64"
     },
     "source_type": {
       "type": "string"

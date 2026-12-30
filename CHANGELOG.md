@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.48.4] — 2026-12-31
+
+Patch. No migration. Schema annotations only: values and JSON are unchanged,
+**typed clients must be regenerated**.
+
+### Fixed — byte sizes are declared `format: int64`
+
+An `integer` without a format is 32-bit to a typed client generator, and the
+default ceilings do not fit: `MAX_UPLOAD_BYTES` (2 GiB) is one above the
+limit, `MAX_CONTAINER_UPLOAD_BYTES` is 16 GiB. In `docs/schema.json` and
+`docs/schema.v2.json`:
+
+- `UploadLimitsDTO`: `max_upload_bytes`, `max_stored_bytes`,
+  `stored_bytes_per_hour`, `multipart_part_size`
+- `FinalizeUploadRequest.file_size_bytes`,
+  `MultipartStartRequest.file_size_bytes`
+- `UploadSessionDTO.max_size_bytes`
+- `MultipartStartDTO`, `MultipartManifestDTO`, `UploadLookupDTO`:
+  `part_size_bytes`
+- `StoredPartDTO.size`
+
+And `file_size_bytes` of the `recording.uploaded` event schema. Counts
+(`total_parts`, `max_multipart_parts`) stay as they were. A new byte size is
+declared with `schema_fields.ByteSizeField`; a test finds them by name.
+
 ## [0.48.3] — 2026-12-09
 
 Patch. No migration, no schema change.

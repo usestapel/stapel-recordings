@@ -1,8 +1,10 @@
 """Dataclass DTOs — the API models of stapel-recordings (never ORM instances)."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
+
+from .schema_fields import ByteSizeField
 
 
 @dataclass
@@ -80,7 +82,7 @@ class UploadSessionDTO:
     id: str
     presigned_url: str
     storage_key: str
-    max_size_bytes: int
+    max_size_bytes: int = field(metadata={"serializer_field": ByteSizeField()})
     expires_at: str
 
 
@@ -120,14 +122,14 @@ class UploadLimitsDTO:
     a create names the workspace it lands in; ``"user"`` — it names none,
     and one it names is refused. Example: workspace"""
 
-    max_upload_bytes: int
-    max_stored_bytes: int
+    max_upload_bytes: int = field(metadata={"serializer_field": ByteSizeField()})
+    max_stored_bytes: int = field(metadata={"serializer_field": ByteSizeField()})
     audio_only_ingest: bool
     stored_audio_codec: str
     stored_audio_channels: int
     stored_audio_sample_rate: int
-    stored_bytes_per_hour: int
-    multipart_part_size: int
+    stored_bytes_per_hour: int = field(metadata={"serializer_field": ByteSizeField()})
+    multipart_part_size: int = field(metadata={"serializer_field": ByteSizeField()})
     max_multipart_parts: int
     allowed_extensions: list[str]
     ownership: str
@@ -151,7 +153,7 @@ class StoredPartDTO:
 
     part_number: int
     etag: str
-    size: int
+    size: int = field(metadata={"serializer_field": ByteSizeField()})
     sha256: Optional[str]
 
 
@@ -164,7 +166,7 @@ class MultipartStartDTO:
     upload_id: str
     recording_id: str
     storage_key: str
-    part_size_bytes: int
+    part_size_bytes: int = field(metadata={"serializer_field": ByteSizeField()})
     total_parts: int
     parts: list[MultipartPartURLDTO]
     expires_at: str
@@ -182,7 +184,7 @@ class MultipartManifestDTO:
 
     upload_id: str
     recording_id: str
-    part_size_bytes: int
+    part_size_bytes: int = field(metadata={"serializer_field": ByteSizeField()})
     total_parts: int
     expires_at: str
     uploaded_parts: list[StoredPartDTO]
@@ -202,7 +204,7 @@ class UploadLookupDTO:
     state: Optional[str]
     recording_id: Optional[str]
     upload_id: Optional[str]
-    part_size_bytes: Optional[int]
+    part_size_bytes: Optional[int] = field(metadata={"serializer_field": ByteSizeField(allow_null=True)})
     total_parts: Optional[int]
     uploaded_parts: list[StoredPartDTO]
     missing: list[int]
