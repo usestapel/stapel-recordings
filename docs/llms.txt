@@ -2,7 +2,7 @@
 
 An audio service, not a video host. Recording lifecycle: upload of any media container (presigned single-PUT and multipart), from which the audio track is extracted, downmixed to mono and stored — the container itself is never kept and never served back — then a configurable processing pipeline (convert, transcribe, diarize, merge) producing a unified speaker-attributed transcript, optional automatic summaries, and a watchdog that recovers stuck or abandoned recordings. Storage therefore scales with hours of speech (~10.8 MB/hour at the default Opus profile), not with what the recording was made on.
 
-Contract: axes 1 · surface 89 · extension points 7 · operations 19 · error codes 68.
+Contract: axes 1 · surface 89 · extension points 7 · operations 19 · error codes 70.
 Generated from docs/capabilities.json by `stapel-llms-txt` — do not edit; drift-gated by `make contract-check`.
 
 ## Configuration axes — what a product switches on
@@ -265,11 +265,12 @@ Paths are relative to `/recordings/api/v1/`.
 - GET /shares/{link_token} — recordings_api_v1_shares_retrieve
 - POST /shares/{link_token}/unlock — recordings_api_v1_shares_unlock_create
 
-## Error codes (68) — the StapelError envelope
+## Error codes (70) — the StapelError envelope
 Render `t(code, params)`; branch UX on the remediation. Localized text lives in docs/errors.<lang>.md, not here.
 - error.400.bad_request [400] fix_input
 - error.400.captcha_invalid [400] retry
 - error.400.captcha_required [400] retry
+- error.400.expected_account_invalid [400] bug
 - error.400.expected_list [400] fix_input
 - error.400.field.blank [400] fix_input {field}
 - error.400.field.does_not_exist [400] fix_input {field}
@@ -310,6 +311,7 @@ Render `t(code, params)`; branch UX on the remediation. Localized text lives in 
 - error.405.method_not_allowed [405] retry
 - error.406.not_acceptable [406] retry
 - error.408.request_timeout [408] retry
+- error.409.account_mismatch [409] reauthenticate
 - error.409.conflict [409] fix_input
 - error.409.recording_invalid_state [409] fix_input
 - error.409.recording_media_not_stored [409] fix_input

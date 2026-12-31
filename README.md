@@ -30,7 +30,7 @@ pip install stapel-recordings
 | Config axes | 1 |
 | Usage surface | 89 |
 | Extension points | 7 |
-| Error codes | 68 |
+| Error codes | 70 |
 | Fleet dependencies | [`stapel-agent`](https://github.com/usestapel/stapel-agent) (optional) · [`stapel-auth`](https://github.com/usestapel/stapel-auth) (optional) · [`stapel-core`](https://github.com/usestapel/stapel-core) |
 
 ## Documentation
