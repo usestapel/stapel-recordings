@@ -80,7 +80,8 @@ class RecordingStorage(ABC):
     #: stored under the key alone? Declared per backend, defaulted to False: a
     #: backend that emulates multipart may delete that object. An upload that
     #: was replaced is then not aborted while a file lies under a key in use;
-    #: its row keeps the upload id, at the latest until the erasure.
+    #: its row keeps the upload id until a later upload or the erasure aborts
+    #: it. An erasure does not when another recording names the same key.
     abort_keeps_object: bool = False
 
     # ── URLs ─────────────────────────────────────────────────────────

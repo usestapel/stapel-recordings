@@ -140,6 +140,12 @@ address, and complete finishes. After the session's deadline they answer
 
 ### Known limits
 
+- Only for a host that lets two recordings name the same key (the library never
+  does): an erasure spares what lies under that key, and with it the parts of the
+  erased recording's own open multipart upload. The row with their id is deleted, so
+  only a lifecycle rule of the bucket removes them. Two erasures at the same moment,
+  one for each of the two recordings, spare the shared file for each other: it stays,
+  although both report success. Erase such recordings one after the other.
 - A new upload with the same file extension overwrites the kept file.
 - A host that deletes a `Recording` row directly, or the user row before the
   account's erasure, orphans the files: nothing finds them afterwards.
@@ -178,7 +184,8 @@ address, and complete finishes. After the session's deadline they answer
 - A storage backend of your own may declare `abort_keeps_object = True` when
   its `abort_multipart_upload` never deletes an object already stored under
   the key (`S3Backend` does). Without it, a replaced upload whose key is in
-  use again is not aborted while a file lies there; the erasure does it.
+  use again is not aborted while a file lies there; the erasure does it, unless
+  another recording names the same key (Known limits).
 - A test that starts an upload twice inside one test transaction sees the old
   multipart upload aborted only when the `on_commit` callbacks run
   (`captureOnCommitCallbacks(execute=True)`).
