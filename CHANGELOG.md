@@ -1,11 +1,15 @@
 # Changelog
 
-## Unreleased
+## [0.48.5] - 2026-12-31
 
-No migration, no new setting. In the schema one operation gains a documented
-404. **Upgrade: earlier versions can lose a person's recording.** An erasure
-done by a 0.48.4 process that is still running leaves the files of unfinished
-uploads in the bucket.
+**Upgrade now: versions 0.14.0 to 0.48.4 could delete the file of a person's
+recording when the store failed at the end of an upload or while the recording was
+processed.** No migration, no new setting; nothing has to be configured. How to find
+recordings without a file, and which converted audio may still be in the store, is at
+the end of this entry.
+
+In the schema one operation gains a documented 404. An erasure done by a 0.48.4
+process that is still running leaves the files of unfinished uploads in the bucket.
 
 ### Fixed — an uploaded file could be deleted although nothing was wrong with it
 
