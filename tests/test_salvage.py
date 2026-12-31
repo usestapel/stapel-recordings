@@ -101,6 +101,7 @@ def _convert(monkeypatch, settings, source, **extra):
     )
     stages.get_stage("convert").run(recording, {})
     recording.refresh_from_db()
+    stages.purge_converted_source(recording)
     return recording, stored
 
 

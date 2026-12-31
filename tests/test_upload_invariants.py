@@ -7,7 +7,7 @@ that is missing, empty, oversized or not media — without enqueueing the
 pipeline.
 """
 import pytest
-from django.test import override_settings
+from django.test import TestCase, override_settings
 
 from stapel_recordings import events, media_types, services
 from stapel_recordings.models import Recording, RecordingStatus, UploadSession
@@ -87,7 +87,8 @@ def test_new_session_supersedes_the_open_one(use_fakes, make_recording):
     first, _parts, _sz = services.start_multipart_upload(
         recording=r, file_size_bytes=1024, filename="take.mp3"
     )
-    second = services.create_upload_session(recording=r, filename="take.mp3")
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        second = services.create_upload_session(recording=r, filename="take.mp3")
     open_sessions = list(UploadSession.objects.filter(recording=r))
     assert [s.pk for s in open_sessions] == [second.pk]
     assert not UploadSession.objects.filter(pk=first.pk).exists()
@@ -106,7 +107,8 @@ def test_finalize_rejects_missing_object(use_fakes, make_recording):
     assert r.file_size_bytes is None
     assert r.status != RecordingStatus.QUEUED
     assert _outbox_uploaded_count() == 0
-    assert not UploadSession.objects.filter(pk=session.pk).exists()
+    # Absent is not refused: the file may still be on its way.
+    assert UploadSession.objects.filter(pk=session.pk).exists()
 
 
 def test_finalize_rejects_zero_byte_object(use_fakes, make_recording):
@@ -259,7 +261,7 @@ def test_finalize_refuses_when_the_content_gate_cannot_run(use_fakes, make_recor
     assert _outbox_uploaded_count() == 0
     storage.reset_storage_cache()
     exists, _size = get_storage().head_object(session.storage_key)
-    assert exists is False  # unverifiable object is cleaned up like a rejected one
+    assert exists is True  # nothing refused it: a repeat may accept it
 
 
 def test_content_policy_off_accepts_a_backend_without_ranged_reads(

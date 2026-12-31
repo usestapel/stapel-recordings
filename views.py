@@ -589,7 +589,10 @@ class FinalizeUploadView(SerializerSeamMixin, APIView):
             return StapelErrorResponse(404, ERR_404_NOT_FOUND)
         if not get_policy().can_upload(request.user, recording):
             return StapelErrorResponse(404, ERR_404_NOT_FOUND)
-        session = recording.upload_sessions.order_by("-created_at").first()
+        session = (
+            recording.upload_sessions.exclude(presigned_url__startswith=services.REPLACED)
+            .order_by("-created_at").first()
+        )
         if session is None:
             return StapelErrorResponse(404, ERR_404_NOT_FOUND)
         req = self.get_request_serializer_class()(data=request.data)
@@ -857,8 +860,11 @@ class MultipartPartsView(SerializerSeamMixin, APIView):
         storage = get_storage()
         part_size = int(recordings_settings.MULTIPART_PART_SIZE)
         total = chunked.total_parts_for(session.max_size_bytes, part_size)
+        assembled = chunked._is_assembled(session)
         try:
-            stored = [
+            stored = chunked._assembled_parts(
+                session.max_size_bytes, part_size
+            ) if assembled else [
                 p for p in storage.list_parts(session.storage_key, session.multipart_upload_id)
                 if 1 <= int(p["part_number"]) <= total
             ]
@@ -867,7 +873,7 @@ class MultipartPartsView(SerializerSeamMixin, APIView):
         done = {int(p["part_number"]) for p in stored}
         missing = [n for n in range(1, total + 1) if n not in done]
         mint = str(mint or "").strip().lower()
-        if mint in ("none", "0", "false"):
+        if assembled or mint in ("none", "0", "false"):
             wanted = []
         elif mint in ("", "missing", "1", "true"):
             wanted = missing
@@ -950,7 +956,12 @@ class MultipartAbortView(SerializerSeamMixin, APIView):
             return StapelErrorResponse(404, ERR_404_NOT_FOUND)
         if session.finalized_at:
             return StapelErrorResponse(409, ERR_409_INVALID_STATE)
-        services.abort_multipart_upload_session(session=session)
+        try:
+            services.abort_multipart_upload_session(session=session)
+        except StapelServiceError as exc:
+            return _service_error(exc)
+        if session.finalized_at:  # finished while this waited
+            return StapelErrorResponse(409, ERR_409_INVALID_STATE)
         return StapelResponse(status=204)
 
 

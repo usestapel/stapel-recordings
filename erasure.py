@@ -237,22 +237,97 @@ def recordings_for(subject_type: str, subject_key, *, workspace_id=None):
     return Recording.objects.none()
 
 
-def _handoff_leftover(storage, row) -> str:
-    """The transcribe handoff key IF one is still lying there, else "".
+def _unrecorded_keys(row, sessions) -> set[str]:
+    """Keys the library writes for *row* that no column may name.
 
-    Speculative, unlike the three keys the row stores, so it is probed
-    rather than deleted blind: an unconditional delete would count an
-    object that never existed and report an erasure larger than the one
-    that happened. A receipt has to be true.
-    """
-    from . import stages
+    The transcript an agent handed over and nobody read; what a stage wrote
+    before its transaction was lost; and, for a recording without an accepted
+    upload, a file whose session is gone. Looked for next to the stored
+    objects as well: the scope in a key is the owner's at the time."""
+    from . import services, stages
+    from .conf import recordings_settings
 
-    try:
-        key = stages.handoff_key(row)
-        exists, _size = storage.head_object(key)
-    except Exception:
-        return ""
-    return key if exists else ""
+    names = [
+        "transcript.json",
+        # every AUDIO_CODEC
+        "audio.normalized.opus", "audio.normalized.wav",
+    ]
+    if not (
+        row.file_storage_key or row.normalized_storage_key
+        or any(s.finalized_at and not services.is_replaced(s) for s in sessions)
+    ):
+        names += [f"audio.{e.lower()}" for e in recordings_settings.UPLOAD_EXTENSION_ALLOWLIST or []]
+    handoff = stages.handoff_key(row)
+    folder, _, handoff_name = handoff.rpartition("/")
+    folders = {folder}
+    for key in [*_recorded_keys(row), *(s.storage_key for s in sessions)]:
+        folder = key.rpartition("/")[0]
+        if folder.endswith(f"/{row.pk}"):
+            folders.add(folder)
+    return {f"{folder}/{name}" for folder in folders for name in [handoff_name, *names]}
+
+
+def _recorded_keys(row) -> list[str]:
+    return [
+        key for key in (
+            row.file_storage_key, row.normalized_storage_key, row.transcript_storage_key,
+        ) if key
+    ]
+
+
+def _erase_objects(storage, row, sessions, others) -> tuple[int, list[str]]:
+    """Delete every object of one recording except those in *others* and the
+    guessed ones another recording points at (if that one is erased as well,
+    the object goes with it).
+
+    ``(removed, failed keys)``. An object counts as removed when a column of
+    the row names it or the store said it was there."""
+    from . import services
+
+    recorded = _recorded_keys(row)
+    uploads = {s.storage_key for s in sessions} - set(recorded)
+    guesses = _unrecorded_keys(row, sessions) - set(recorded) - uploads
+    removed, failed = 0, []
+
+    def attempt(key, call, *args):
+        try:
+            call(*args)
+        except Exception:
+            logger.warning(
+                "erasure: could not delete %s of recording %s (row kept for retry)",
+                key, row.pk, exc_info=True,
+            )
+            failed.append(key)
+            return False
+        return True
+
+    # Before the aborts: a backend without parts of its own drops the object.
+    present = {}
+    for key in uploads | guesses:
+        try:
+            present[key] = bool(storage.head_object(key)[0])
+        except Exception:
+            present[key] = None  # unknown; the delete below settles it
+    others = others | services._keys_in_use(
+        {key for key in guesses if present[key] is not False}
+    )
+    for session in sessions:
+        # First, so that nothing can be assembled after the delete.
+        if (
+            session.multipart_upload_id
+            and session.storage_key not in others
+            and (not session.finalized_at or services.is_replaced(session))
+        ):
+            attempt(
+                session.storage_key, storage.abort_multipart_upload,
+                session.storage_key, session.multipart_upload_id,
+            )
+    for key in [*dict.fromkeys(recorded), *sorted(uploads), *sorted(guesses)]:
+        if key in others or (key in guesses and present[key] is False):
+            continue
+        if attempt(key, storage.delete_object, key) and present.get(key, True):
+            removed += 1
+    return removed, failed
 
 
 def _count_key(label: str) -> str:
@@ -275,6 +350,10 @@ def erase(subject_type: str, subject_key, *, workspace_id=None) -> dict[str, int
       Failures are collected and re-raised at the end
       (:class:`GDPRStorageDeleteError`) *after* the clean rows' deletion
       committed — the caller's retry re-runs erasure for the kept rows only.
+    - The objects of a recording are those its columns name, those of ALL its
+      upload sessions (unfinished, failed and replaced ones too, their open
+      multipart uploads are aborted) and those :func:`_unrecorded_keys` finds.
+      One that another recording points at is left alone.
     - Children go with the parent by FK cascade: ``Speaker``, ``Segment``,
       ``UploadSession``, ``RecordingShare``, ``Job``, and — when the opt-in
       vector app is installed — ``SegmentEmbedding`` (through ``Segment``)
@@ -286,6 +365,7 @@ def erase(subject_type: str, subject_key, *, workspace_id=None) -> dict[str, int
     """
     from django.db import transaction
 
+    from . import services
     from .models import Recording
     from .storage import get_storage
 
@@ -294,40 +374,29 @@ def erase(subject_type: str, subject_key, *, workspace_id=None) -> dict[str, int
     failed_keys: list[str] = []
 
     with transaction.atomic():
-        rows = recordings_for(
-            subject_type, subject_key, workspace_id=workspace_id
-        ).select_for_update()
+        rows = list(
+            recordings_for(
+                subject_type, subject_key, workspace_id=workspace_id
+            ).select_for_update()
+        )
+        # Read under the lock: a start or a finish waits for it, then finds
+        # no recording and writes nothing.
+        sessions = {row.pk: list(row.upload_sessions.all()) for row in rows}
+        others = services._keys_in_use(
+            {
+                key for row in rows
+                for key in [*_recorded_keys(row), *(s.storage_key for s in sessions[row.pk])]
+            },
+            outside=list(sessions),
+        )
         deletable_ids = []
         for row in rows:
-            row_ok = True
-            for key in (
-                row.file_storage_key,
-                row.normalized_storage_key,
-                row.transcript_storage_key,
-                # The transcribe handoff object. Derived, not stored: it is
-                # a postbox the stage deletes as soon as it has read it, so
-                # it is normally already gone. But a recording that died
-                # between the agent's write and the stage's read still has
-                # one, and it holds the meeting verbatim — no field of the
-                # row points at it, so without this line nothing would ever
-                # find it again.
-                _handoff_leftover(storage, row),
-            ):
-                if not key:
-                    continue
-                try:
-                    storage.delete_object(key)
-                except Exception:
-                    logger.warning(
-                        "erasure: could not delete object %s for %s=%s "
-                        "(row kept for retry)",
-                        key, subject_type, subject_key, exc_info=True,
-                    )
-                    row_ok = False
-                    failed_keys.append(key)
-                else:
-                    counts["storage_objects"] = counts.get("storage_objects", 0) + 1
-            if row_ok:
+            removed, failed = _erase_objects(storage, row, sessions[row.pk], others)
+            if removed:
+                counts["storage_objects"] = counts.get("storage_objects", 0) + removed
+            if failed:
+                failed_keys += failed
+            else:
                 deletable_ids.append(row.pk)
         if deletable_ids:
             _, per_model = Recording.objects.filter(pk__in=deletable_ids).delete()

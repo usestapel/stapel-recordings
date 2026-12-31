@@ -1,8 +1,8 @@
 # stapel-recordings 0.48.4
 
-An audio service, not a video host. Recording lifecycle: upload of any media container (presigned single-PUT and multipart), from which the audio track is extracted, downmixed to mono and stored — the container itself is never kept and never served back — then a configurable processing pipeline (convert, transcribe, diarize, merge) producing a unified speaker-attributed transcript, optional automatic summaries, and a watchdog that recovers stuck or abandoned recordings. Storage therefore scales with hours of speech (~10.8 MB/hour at the default Opus profile), not with what the recording was made on.
+An audio service, not a video host. Recording lifecycle: upload of any media container (presigned single-PUT and multipart), from which the audio track is extracted, downmixed to mono and stored — the container itself is never served back and is deleted afterwards, unless the extraction may have missed some of its audio — then a configurable processing pipeline (convert, transcribe, diarize, merge) producing a unified speaker-attributed transcript, optional automatic summaries, and a watchdog that recovers stuck or abandoned recordings. Storage therefore scales with hours of speech (~10.8 MB/hour at the default Opus profile), not with what the recording was made on.
 
-Contract: axes 1 · surface 89 · extension points 7 · operations 19 · error codes 70.
+Contract: axes 1 · surface 91 · extension points 7 · operations 19 · error codes 70.
 Generated from docs/capabilities.json by `stapel-llms-txt` — do not edit; drift-gated by `make contract-check`.
 
 ## Configuration axes — what a product switches on
@@ -147,10 +147,14 @@ This is the answer to "does Stapel already have something for X?". `instead of` 
   The same attribution block built from raw ids, for callers that have them without a Recording — a live question, a search, a host view that knows its request.user. Absent ids are omitted rather than sent as null, which matters because the llm.* schemas type both as strings and reject unknown or ill-typed properties outright.
 - identity_payload — stapel_recordings.stages.identity_payload
   The {user_id, workspace_id} block to merge into any llm.* payload a stage delegates, read off the recording: a queued stage has no current user, and the agent bills one ledger row per provider call. Omit it and the spend belongs to nobody; hand-rolling it is how the spellings drift.
+- is_replaced — stapel_recordings.services.is_replaced
+  Tell an upload session row that only names a leftover object from a real one: a start or an abort closes the earlier session this way, with finalized_at set. Ask it wherever you read UploadSession.finalized_at as 'this upload was accepted'.
 - llm_context — stapel_recordings.stages.llm_context
   The context block for an llm.* payload; the agent stamps it on each ledger row.
 - note_requested — stapel_recordings.duplicates.note_requested
   Record on a recording that its owner knowingly asked to process an already-uploaded file again; judge_run then charges that run.
+- purge_converted_source — stapel_recordings.stages.purge_converted_source
+  Delete the upload convert has replaced (workflow_state['source_purge']) and clear its key. The driver calls it at the delivery after the conversion was committed; call it yourself only where you run ConvertStage outside the driver, on a row re-read from the database.
 - register_stage — stapel_recordings.stages.register_stage
   instead of: stapel_recordings.stages.BUILTIN_STAGES
   Add, replace or (with None) remove a pipeline stage at runtime — a Stage subclass, an instance, or a plain callable(recording, ctx) -> ctx, adapted automatically. The fork-free way for a plugin, an AppConfig.ready() or a test to contribute a stage when a dotted path in the STAGES setting is not an option; mutating BUILTIN_STAGES reaches the same map from the wrong side and loses to both the setting overlay and this registry.

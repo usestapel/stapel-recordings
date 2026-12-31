@@ -137,13 +137,15 @@ The five built-ins:
 
 | Stage | Status | Does | Delegates to |
 |---|---|---|---|
-| `convert` | `normalizing` | Extract the upload's audio at the configured profile (mono 16 kHz Opus; `NORMALIZER` seam), store that one object, **delete the container and clear `file_storage_key`** | ffmpeg (default) |
+| `convert` | `normalizing` | Extract the upload's audio at the configured profile (mono 16 kHz Opus; `NORMALIZER` seam), store that one object; the **container is deleted and `file_storage_key` cleared** at the next `recording.stage` delivery, after the commit | ffmpeg (default) |
 | `transcribe` | `transcribing` | Call `llm.transcribe`, persist `Speaker`/`Segment` rows | **stapel-agent** |
 | `diarize` | `diarizing` | **No-op by default** (diarization is returned inline by `llm.transcribe`); swap in a real diarizer via the registry | — |
 | `merge` | `merging` | Build + store the unified transcript JSON, then `llm.summarize` | **stapel-agent** |
 | `embed` | — (keeps prior) | **No-op unless** the opt-in vector app is installed AND `VECTOR["ENABLED"]` (the diarize pattern); then batches segment texts + the chunked summary through `llm.embed` and upserts embedding rows (content-hashed, idempotent) | **stapel-agent** |
 
 **Damaged sources.** When the normalizer refuses an MP4/M4A whose `moov` runs past the end of the file, `convert` rebuilds the AAC-LC head the surviving sample sizes cover (`salvage.py`), requires it to decode strictly, and sends it through the same normalizer. The recording then reports `partial_source` and keeps its upload. Switch: `SALVAGE_DAMAGED_SOURCE`; seam: `ConvertStage.salvage_source`.
+
+**When the upload is kept.** `convert` marks the container for deletion (`workflow_state["source_purge"]`) and `stages.purge_converted_source` deletes it at the next delivery. It is not marked when `keep_source` says so, for a `partial_source`, or when the upload holds audio the stored object does not (`workflow_state["source_kept"]`): `converted_audio_shorter` (more than 2 s shorter than the duration written in the container) or `several_audio_tracks`. Only mp4/mov, Matroska/WebM, Ogg, FLAC and AIFF are compared (`stages.STATED_DURATION_FORMATS`), and only when they state a duration (a live `MediaRecorder` `.webm` does not); for the rest the probe may have guessed it, and the upload is deleted. A kept upload goes with the erasure of its recording.
 
 **Source file name.** The downloaded upload is named `raw.<ext>` by `normalize.source_temp_name` (container magic, else the allowlisted extension of the storage key, else `raw`), never `raw.bin`: ffprobe treats the name as a format hint. `NORMALIZER`, `probe_source` and `salvage_source` all receive that path.
 
@@ -198,7 +200,10 @@ Single-strategy **replace** seam via `STORAGE`. Ships `DjangoStorageBackend`
 (default — rides Django's `default_storage`; presigned URLs degrade to the
 served URL; synthetic multipart shim) and `S3Backend` (boto3 presigned +
 native multipart; `pip install stapel-recordings[s3]`). Implement the ABC to
-target any store. `get_storage()` resolves + caches it.
+target any store. `get_storage()` resolves + caches it. A backend whose
+`abort_multipart_upload` never deletes an object already stored under the key
+declares `abort_keeps_object = True` (`S3Backend` does): an upload replaced by
+another one of the same key is then aborted also while a file lies there.
 
 ### Media delivery — `media.py` (audit STORE-01)
 
@@ -676,6 +681,9 @@ and passes each reply to `record_metering(recording, name, reply)`.
   any non-terminal, non-upload status (custom stage statuses included;
   index read from `metadata['pipeline']['stage_index']`) and fails
   abandoned uploads (conditional update — never clobbers a finalized row).
+  The recording becomes `error` / `upload_abandoned`; its session and
+  whatever the store holds stay, and a file that arrives after all can still
+  be finalized.
   **Tuning invariant:** `STUCK_THRESHOLD_SECONDS` > the longest legitimate
   stage duration (`TRANSCRIBE_TIMEOUT_SECONDS` for the built-ins, plus your
   slowest custom stage). `run_stage` holds the row lock for the whole stage
@@ -715,7 +723,10 @@ the monolith orchestrator calls). It removes the `Recording` rows for the
 subject, everything cascading from them (`Speaker`, `Segment`,
 `UploadSession`, `RecordingShare`, `Job`, and — with the opt-in vector app —
 `SegmentEmbedding` / `RecordingEmbedding`) and every storage object they
-reference, through the **STORAGE seam** the uploads use. It returns Django's
+reference, those of all its upload sessions (unfinished, failed and replaced
+ones; open multipart uploads are aborted) and leftovers no row names, through
+the **STORAGE seam** the uploads use. An object another recording points at
+stays. It returns Django's
 own per-model tally, so the receipt carries counts rather than a claim.
 
 Subject resolution: `account` → `owner_id`; `workspace` → `workspace_id`;

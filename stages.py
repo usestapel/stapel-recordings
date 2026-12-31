@@ -75,6 +75,25 @@ logger = logging.getLogger(__name__)
 #: ``workflow_state`` block set when only part of the upload could be read.
 PARTIAL_SOURCE_KEY = "partial_source"
 
+#: ``workflow_state`` key naming the upload ``convert`` has replaced and the
+#: next delivery deletes (:func:`purge_converted_source`).
+SOURCE_PURGE_KEY = "source_purge"
+
+#: ``workflow_state`` key saying why ``convert`` kept the upload: it holds
+#: audio the stored object does not.
+SOURCE_KEPT_KEY = "source_kept"
+
+#: How much shorter than the upload's own duration the extracted audio may
+#: be. Encoder padding and the end of the last video frame are well under a
+#: second. Absolute, not a share: 1% of a long meeting is minutes.
+SOURCE_DURATION_TOLERANCE_SECONDS = 2.0
+
+#: Containers (ffprobe's ``format_name``) whose duration was written into the
+#: file. For any other ffprobe may have guessed it from the size and the first
+#: frames and does not say so: several times too long for an ``.aac``, or for
+#: a variable-rate ``.mp3`` without a Xing header, also inside a ``.wav``.
+STATED_DURATION_FORMATS = frozenset({"mov", "mp4", "matroska", "webm", "ogg", "flac", "aiff"})
+
 #: Payload key carrying one task's call budget to this package's task
 #: delegate (``task_delegates``), which pops it before the Function call.
 #: It is OURS, not the agent's: how long our executor waits is a property
@@ -444,7 +463,7 @@ def record_metering(recording, stage: str, result, *, save: bool = False) -> boo
 
 class ConvertStage(Stage):
     """Extract the upload's audio track at the configured profile, store
-    that one object, and delete the container it came from.
+    that one object, and give up the container it came from.
 
     This is where "we are an audio service, not a video host" stops being a
     sentence in the docs: the working copy of the source lives in a temp
@@ -453,9 +472,15 @@ class ConvertStage(Stage):
     and ``file_storage_key`` is CLEARED, so no later read can hand back a
     container that is no longer there.
 
+    This stage runs inside the driver's transaction, so it only DECIDES that
+    the container goes (``workflow_state["source_purge"]``). The driver
+    deletes it at the next delivery (:func:`purge_converted_source`), when
+    the row that names the extracted audio is committed: a failure in between
+    leaves both objects, never neither.
+
     Purging the source is not best-effort. A delete that fails is
-    :class:`StageRetryable`, and the purge runs again on the idempotent
-    re-entry — a warning in a log is not a deletion, and the container
+    :class:`StageRetryable`, and the purge runs again at the next delivery —
+    a warning in a log is not a deletion, and the container
     ceiling (``MAX_CONTAINER_UPLOAD_BYTES``, eight times the stored one) was
     raised on the promise that the container goes away.
     """
@@ -553,16 +578,17 @@ class ConvertStage(Stage):
         except OSError:
             return path
 
-    def _store_probe(self, recording, path: str) -> None:
+    def _store_probe(self, recording, path: str) -> dict | None:
         try:
             probe = self.probe_source(recording, path)
         except Exception:  # noqa: BLE001 — diagnostics never fail a stage
             logger.warning("convert: probe failed for %s", recording.id, exc_info=True)
-            return
+            return None
         if not probe:
-            return
+            return None
         recording.metadata = {**(recording.metadata or {}), "probe": probe}
         recording.save(update_fields=["metadata", "updated_at"])
+        return probe
 
     def run(self, recording, ctx):
         from .normalize import (
@@ -573,8 +599,8 @@ class ConvertStage(Stage):
         )
 
         if recording.normalized_storage_key and not self.is_stale(recording, ctx):
-            # Idempotent, but NOT a bare return: a re-drive after a failed
-            # purge is the retry that finally removes the container.
+            # Idempotent, but NOT a bare return: the container still has to
+            # be given up.
             self._purge_source(recording, ctx)
             return ctx
         if not recording.file_storage_key:
@@ -607,7 +633,7 @@ class ConvertStage(Stage):
             # Saved BEFORE the conversion: with audio-only ingest the source
             # is deleted below, and a conversion that fails is exactly the
             # case where what was sent matters most.
-            self._store_probe(recording, raw_path)
+            probe = self._store_probe(recording, raw_path)
 
             salvaged = None
             try:
@@ -680,6 +706,14 @@ class ConvertStage(Stage):
                 **(recording.workflow_state or {}),
                 "audio_content_hash": _file_content_hash(out_path),
             }
+            left = _audio_left_in_source(probe, duration)
+            if left:
+                recording.workflow_state[SOURCE_KEPT_KEY] = left
+                logger.info(
+                    "convert: source of recording %s is kept (%s)", recording.id, left
+                )
+            else:
+                recording.workflow_state.pop(SOURCE_KEPT_KEY, None)
             if salvaged is None:
                 recording.workflow_state.pop(PARTIAL_SOURCE_KEY, None)
             else:
@@ -707,7 +741,7 @@ class ConvertStage(Stage):
             shutil.rmtree(workdir, ignore_errors=True)
 
     def _purge_source(self, recording, ctx=None) -> None:
-        """Delete the uploaded container and forget its key.
+        """Mark the uploaded container for deletion at the next delivery.
 
         A no-op once the key is gone, so re-entry is free. With
         ``AUDIO_ONLY_INGEST`` off the upload IS the stored object and there
@@ -722,20 +756,63 @@ class ConvertStage(Stage):
         """
         from .normalize import audio_only_ingest_active
 
+        state = dict(recording.workflow_state or {})
+        if state.pop(SOURCE_PURGE_KEY, None):  # decided anew below
+            recording.workflow_state = state
+            recording.save(update_fields=["workflow_state", "updated_at"])
         key = recording.file_storage_key
         if not key or key == recording.normalized_storage_key:
             return
         if not audio_only_ingest_active():
             return
-        if (recording.workflow_state or {}).get(PARTIAL_SOURCE_KEY):
-            # Only the readable head was converted: the upload is the one copy
-            # of the rest.
+        if state.get(PARTIAL_SOURCE_KEY) or state.get(SOURCE_KEPT_KEY):
+            # Not everything was converted: the upload is the one copy of the
+            # rest.
             return
         if self.keep_source(recording, ctx or {}):
             logger.info(
                 "convert: source container of recording %s kept on request", recording.id
             )
             return
+        # keep_source may have written to the row.
+        recording.workflow_state = {**(recording.workflow_state or {}), SOURCE_PURGE_KEY: key}
+        recording.save(update_fields=["workflow_state", "updated_at"])
+
+
+def _audio_left_in_source(probe: dict | None, converted_seconds) -> str | None:
+    """What audio the upload holds and the conversion does not, else ``None``.
+
+    *probe* is ``ConvertStage.probe_source``'s answer, *converted_seconds* the
+    normalizer's. Without both durations nothing is compared, nor when the
+    file's own may be a guess: a live browser recording states none. A packet scan is no substitute, on a damaged file
+    it stops where the decoder stopped and the two agree."""
+    streams = (probe or {}).get("streams") or []
+    if sum(1 for s in streams if s.get("codec_type") == "audio") > 1:
+        return "several_audio_tracks"
+    formats = str((probe or {}).get("format_name") or "").split(",")
+    source_seconds = (probe or {}).get("duration")
+    if STATED_DURATION_FORMATS.isdisjoint(formats):
+        return None
+    if not source_seconds or not converted_seconds:
+        return None
+    if converted_seconds + SOURCE_DURATION_TOLERANCE_SECONDS < source_seconds:
+        return "converted_audio_shorter"
+    return None
+
+
+def purge_converted_source(recording) -> None:
+    """Delete the container ``convert`` marked, and forget its key.
+
+    Only for a row read back from the database: that is what proves the
+    extracted audio is recorded. A no-op without a mark, or when the row no
+    longer points at the marked object. Raises :class:`StageRetryable` when
+    the store refuses the delete; repeating it is safe."""
+    state = dict(recording.workflow_state or {})
+    key = state.pop(SOURCE_PURGE_KEY, None)
+    if not key:
+        return
+    normalized = recording.normalized_storage_key
+    if key == recording.file_storage_key and normalized and normalized != key:
         try:
             get_storage().delete_object(key)
         except Exception as exc:
@@ -745,7 +822,8 @@ class ConvertStage(Stage):
             )
             raise StageRetryable("source_purge_failed", str(exc)) from exc
         recording.file_storage_key = None
-        recording.save(update_fields=["file_storage_key", "updated_at"])
+    recording.workflow_state = state
+    recording.save(update_fields=["file_storage_key", "workflow_state", "updated_at"])
 
 
 def stage_dedupe_key(recording, stage: str) -> str:

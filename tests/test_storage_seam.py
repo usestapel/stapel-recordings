@@ -1,9 +1,11 @@
 """Storage seam: default Django backend round-trip + backend swap."""
+from unittest import mock
+
 import pytest
 from django.test import override_settings
 
 from stapel_recordings import storage
-from stapel_recordings.storage import DjangoStorageBackend, get_storage
+from stapel_recordings.storage import DjangoStorageBackend, S3Backend, get_storage
 
 pytestmark = pytest.mark.django_db
 
@@ -81,3 +83,85 @@ def test_s3_internal_get_url_signs_for_the_internal_endpoint(settings):
     assert backend.internal_get_url("a/b").startswith("http://s3:8333/b/a/b?")
     assert backend.presigned_put_url("a/b").startswith("http://localhost:8333/b/a/b?")
     assert backend.internal_put_url("a/b").startswith("http://s3:8333/b/a/b?")
+
+
+# ── what the S3 backend tells ────────────────────────────────────────────
+
+
+class _StoreError(Exception):
+    """An object store's refusal, shaped like botocore's ``ClientError``."""
+
+    def __init__(self, code, status):
+        super().__init__(code)
+        self.response = {
+            "Error": {"Code": code},
+            "ResponseMetadata": {"HTTPStatusCode": status},
+        }
+
+
+def _s3_backend(**methods):
+    backend = S3Backend()
+    stub = mock.Mock(**methods)
+    backend._client = lambda public: stub
+    backend._bucket = lambda: "b"
+    return backend
+
+
+def test_s3_absent_object():
+    backend = _s3_backend(**{
+        "head_object.side_effect": _StoreError("404", 404),
+        "get_object.side_effect": _StoreError("NoSuchKey", 404),
+    })
+    assert backend.head_object("k") == (False, None)
+
+
+@pytest.mark.parametrize("error", [
+    _StoreError("NoSuchBucket", 404), _StoreError("404", 404),  # a proxy's own 404
+    _StoreError("AccessDenied", 403), ConnectionError("refused"),
+])
+def test_s3_a_404_that_does_not_name_the_object_is_no_answer(error):
+    backend = _s3_backend(**{
+        "head_object.side_effect": _StoreError("404", 404), "get_object.side_effect": error,
+    })
+    with pytest.raises(type(error)):
+        backend.head_object("k")
+
+
+def test_s3_an_object_that_lands_between_the_two_questions_is_there():
+    body = mock.Mock()
+    backend = _s3_backend(**{
+        "head_object.side_effect": _StoreError("404", 404),
+        "get_object.return_value": {"ContentLength": 7, "Body": body},
+    })
+    assert backend.head_object("k") == (True, 7)
+    body.close.assert_called_once_with()
+
+
+def test_s3_an_object_that_is_there_costs_one_request():
+    backend = _s3_backend(**{"head_object.return_value": {"ContentLength": 7}})
+    assert backend.head_object("k") == (True, 7)
+    backend._client(False).get_object.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "error", [_StoreError("403", 403), _StoreError("503", 503), ConnectionError("refused")]
+)
+def test_s3_a_failed_question_is_not_an_absent_object(error):
+    backend = _s3_backend(**{"head_object.side_effect": error})
+    with pytest.raises(type(error)):
+        backend.head_object("k")
+
+
+@pytest.mark.parametrize("error", [
+    _StoreError("403", 403), _StoreError("503", 503), _StoreError("NoSuchBucket", 404),
+    ConnectionError("refused"),
+])
+def test_s3_a_failed_abort_is_not_an_abort(error):
+    backend = _s3_backend(**{"abort_multipart_upload.side_effect": error})
+    with pytest.raises(type(error)):
+        backend.abort_multipart_upload("k", "u")
+
+
+def test_s3_an_upload_the_store_does_not_know_is_aborted():
+    gone = _StoreError("NoSuchUpload", 404)
+    _s3_backend(**{"abort_multipart_upload.side_effect": gone}).abort_multipart_upload("k", "u")

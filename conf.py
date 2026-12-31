@@ -237,8 +237,9 @@ DEFAULTS = {
         # ── Audio-only ingest: what this module KEEPS ────────────────
         # This is an audio service. A container is transport: its audio
         # track is extracted, downmixed to mono and stored, and the
-        # container itself is deleted — always, whatever its size, whether
-        # or not it carried video. Turning this off is a documented
+        # container itself is deleted, whatever its size, whether or not it
+        # carried video — unless some of its audio may not have been
+        # extracted (MODULE.md, "When the upload is kept"). Turning this off is a documented
         # exception for a host that genuinely wants the originals it was
         # sent; it is not the shape this module is designed around, and
         # with it off the accepted-upload ceiling drops to what the host is

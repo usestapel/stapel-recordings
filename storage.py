@@ -76,6 +76,13 @@ class RecordingStorage(ABC):
     #: been paid for.
     signs_put_urls: bool = False
 
+    #: Does :meth:`abort_multipart_upload` leave an object that is already
+    #: stored under the key alone? Declared per backend, defaulted to False: a
+    #: backend that emulates multipart may delete that object. An upload that
+    #: was replaced is then not aborted while a file lies under a key in use;
+    #: its row keeps the upload id, at the latest until the erasure.
+    abort_keeps_object: bool = False
+
     # ── URLs ─────────────────────────────────────────────────────────
     @abstractmethod
     def presigned_put_url(self, key: str, *, expires_seconds: int = 900, content_type: Optional[str] = None) -> str: ...
@@ -106,7 +113,12 @@ class RecordingStorage(ABC):
 
     # ── Objects ──────────────────────────────────────────────────────
     @abstractmethod
-    def head_object(self, key: str) -> tuple[bool, Optional[int]]: ...
+    def head_object(self, key: str) -> tuple[bool, Optional[int]]:
+        """Is the object there, and how large is it?
+
+        ``(False, None)`` means the store SAID the object is absent: files are
+        forgotten on that answer. A question that could not be asked (an
+        outage, a refused credential, a missing bucket) must raise."""
 
     def read_prefix(self, key: str, length: int) -> bytes:
         """Return at most *length* leading bytes of the object.
@@ -160,7 +172,9 @@ class RecordingStorage(ABC):
     def complete_multipart_upload(self, key: str, upload_id: str, parts: list[dict]) -> None: ...
 
     @abstractmethod
-    def abort_multipart_upload(self, key: str, upload_id: str) -> None: ...
+    def abort_multipart_upload(self, key: str, upload_id: str) -> None:
+        """Drop the parts. Raises when the store did not do it: the caller
+        then keeps the upload id."""
 
     def part_checksum_headers(self, sha256_b64: str) -> dict:
         """Headers a client must send with a part URL minted for *sha256_b64*.
@@ -323,6 +337,8 @@ class S3Backend(RecordingStorage):
     #: already depends on it (``presigned_upload_part_url``).
     signs_put_urls = True
 
+    abort_keeps_object = True
+
     MULTIPART_PART_SIZE = 10 * 1024 * 1024
 
     def _conf(self, key, default=None):
@@ -406,10 +422,22 @@ class S3Backend(RecordingStorage):
         )
 
     def head_object(self, key):
+        client, where = self._client(False), {"Bucket": self._bucket(), "Key": key}
         try:
-            resp = self._client(False).head_object(Bucket=self._bucket(), Key=key)
-        except Exception:
-            return False, None
+            resp = client.head_object(**where)
+        except Exception as exc:
+            if _http_status(exc) != 404:
+                raise
+            # A HEAD has no body, so its 404 may also mean "no such bucket".
+            # A GET of the same key names what is missing, and needs no right
+            # that HEAD does not.
+            try:
+                resp = client.get_object(**where)
+            except Exception as named:
+                if _error_code(named) == "NoSuchKey":
+                    return False, None
+                raise
+            resp["Body"].close()  # it has just arrived
         return True, int(resp.get("ContentLength", 0))
 
     def read_prefix(self, key, length):
@@ -511,8 +539,26 @@ class S3Backend(RecordingStorage):
             self._client(False).abort_multipart_upload(
                 Bucket=self._bucket(), Key=key, UploadId=upload_id
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            # Not by the status: a missing bucket is a 404 too.
+            if _error_code(exc) != "NoSuchUpload":
+                raise
+
+
+def _http_status(exc: Exception) -> int | None:
+    """The HTTP status of a store's refusal; ``None`` when it never answered."""
+    response = getattr(exc, "response", None)
+    if not isinstance(response, dict):
+        return None
+    return (response.get("ResponseMetadata") or {}).get("HTTPStatusCode")
+
+
+def _error_code(exc: Exception) -> str | None:
+    """The code a store's refusal carries; ``None`` when it never answered."""
+    response = getattr(exc, "response", None)
+    if not isinstance(response, dict):
+        return None
+    return (response.get("Error") or {}).get("Code")
 
 
 def _b64_to_hex(value: str) -> str | None:

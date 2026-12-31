@@ -167,6 +167,19 @@
               "error.403.recording_workspace_forbidden"
             ]
           },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StapelError"
+                }
+              }
+            },
+            "description": "Not Found",
+            "x-stapel-errors": [
+              "error.404.recording_not_found"
+            ]
+          },
           "409": {
             "content": {
               "application/json": {

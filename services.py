@@ -36,6 +36,7 @@ import logging
 from datetime import timedelta
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from stapel_core.django.api.errors import ERR_500_INTERNAL, StapelServiceError
 
@@ -44,6 +45,7 @@ from .conf import ownership, recordings_settings
 from .errors import (
     ERR_400_MULTIPART_PARTS_INVALID,
     ERR_400_UPLOAD_SIZE_INVALID,
+    ERR_404_NOT_FOUND,
     ERR_409_INVALID_STATE,
     ERR_413_TOO_LARGE,
     ERR_415_UNSUPPORTED_MEDIA,
@@ -100,8 +102,9 @@ class UploadNotStored(StapelServiceError, ValueError):
     """Finalize was asked to complete an upload whose object is missing or
     empty in storage.
 
-    HTTP: ``409 error.409.recording_invalid_state`` — there is no upload to
-    finalize, so the client uploads again rather than retrying finalize."""
+    HTTP: ``409 error.409.recording_invalid_state``. Nothing is deleted: the
+    session stays open, so the client sends the file (again) and finalizes
+    again, or just finalizes again if the file was on its way."""
 
     def __init__(self, key: str):
         super().__init__(409, ERR_409_INVALID_STATE)
@@ -140,20 +143,23 @@ class MultipartMisconfigured(InvalidMultipartParts):
 
 
 class UploadContentUncheckable(StapelServiceError, RuntimeError):
-    """``UPLOAD_CONTENT_POLICY`` is on, but the storage backend cannot serve
-    the ranged read the gate needs.
+    """The stored upload could not be checked, or its parts not assembled: the
+    store did not answer, or
+    ``UPLOAD_CONTENT_POLICY`` is on and the storage backend cannot serve the
+    ranged read the gate needs.
 
     A deployment fault, not a caller fault: the upload may well be fine, but
     nothing here can tell. A gate that cannot run refuses — the alternative
-    is that the policy silently does not apply.
+    is that the policy silently does not apply — and deletes nothing, so a
+    later finalize of the same upload can still accept it.
 
     HTTP: ``503 error.503.recording_upload_unverifiable``."""
 
-    def __init__(self, key: str, backend: str, policy: str):
+    def __init__(self, key: str, backend: str, policy: str, detail: str | None = None):
         super().__init__(503, ERR_503_UPLOAD_UNVERIFIABLE)
         self.args = (
-            f"{backend} cannot serve a ranged read, so UPLOAD_CONTENT_POLICY "
-            f"{policy!r} could not be applied to {key!r}",
+            f"{backend} {detail or 'cannot serve a ranged read'}, so "
+            f"UPLOAD_CONTENT_POLICY {policy!r} could not be applied to {key!r}",
         )
         self.key = key
         self.backend = backend
@@ -355,24 +361,106 @@ def upload_limits() -> dict:
     }
 
 
-def _supersede_open_sessions(recording: Recording) -> None:
-    """Close any not-yet-finalized session of *recording*.
+#: ``presigned_url`` of a session row kept only because it names an object
+#: that is, or may still come to be, in the store. Such a row is no upload any
+#: more: ``finalized_at`` is set, ``is_multipart`` and ``fingerprint`` are
+#: cleared, so no version of this library finishes, resumes, finds or drops
+#: it. ``PUT``: its address may still be written to; ``PARTS``: a multipart
+#: upload, which cannot once it is aborted (``multipart_upload_id`` empty).
+REPLACED = "replaced:"
+REPLACED_PUT = REPLACED + "put"
+REPLACED_PARTS = REPLACED + "parts"
+
+
+def is_replaced(session: UploadSession) -> bool:
+    return session.presigned_url.startswith(REPLACED)
+
+
+def _gone() -> StapelServiceError:
+    return StapelServiceError(404, ERR_404_NOT_FOUND)
+
+
+def _lock_recording(recording_id) -> Recording:
+    """The row, locked. 404 when an erasure removed it first: whoever holds
+    this lock may create objects for the recording, nobody else."""
+    recording = Recording.objects.select_for_update().filter(pk=recording_id).first()
+    if recording is None:
+        raise _gone()
+    return recording
+
+
+def _replace_session(session: UploadSession) -> None:
+    """Close *session* and keep its row as the pointer to its object."""
+    if not is_replaced(session):
+        session.presigned_url = REPLACED_PARTS if session.is_multipart else REPLACED_PUT
+    session.finalized_at = session.finalized_at or timezone.now()
+    session.is_multipart = False
+    # Never NULL: a host looks its own single-PUT session up by that.
+    session.multipart_upload_id = session.multipart_upload_id or ""
+    session.fingerprint = None
+    session.save(update_fields=[
+        "presigned_url", "finalized_at", "is_multipart", "fingerprint",
+        "multipart_upload_id",
+    ])
+
+
+def _after_commit(call, recording_id) -> None:
+    """Run ``call(recording_id)`` once the current transaction is committed.
+    What it raises is logged and does not reach the caller."""
+
+    def run():  # Django logs the ``__qualname__``, which a partial has not
+        call(recording_id)
+
+    transaction.on_commit(run, robust=True)
+
+
+def _let_go(session: UploadSession, *, successor_keys=()) -> None:
+    """End an unfinished session. Its row goes only when it is not the last
+    pointer to an object that may exist. Raises when the store did not abort
+    the upload; nothing is changed then."""
+    if session.multipart_upload_id:
+        get_storage().abort_multipart_upload(session.storage_key, session.multipart_upload_id)
+        session.multipart_upload_id = ""
+    if session.storage_key in successor_keys:
+        session.delete()
+        return
+    if session.is_multipart or session.presigned_url == REPLACED_PARTS:
+        try:
+            exists, _size = get_storage().head_object(session.storage_key)
+        except Exception:
+            exists = True  # not known to be absent
+        if not exists:
+            session.delete()
+            return
+    _replace_session(session)
+
+
+def _supersede_open_sessions(recording: Recording, key: str) -> None:
+    """Close any not-yet-finalized session of *recording*, for a new one that
+    writes to *key*. Runs under the recording's lock.
 
     One recording, one live upload session. Without this, every retry of the
     client's "start upload" call mints another presigned URL and (for
     multipart) another server-side upload id that nothing ever aborts —
-    unbounded orphan state in the bucket, paid for by the tenant."""
-    for stale in recording.upload_sessions.filter(finalized_at__isnull=True):
-        try:
-            abort_multipart_upload_session(session=stale)
-        except Exception:  # cleanup must not block the new session
-            logger.warning(
-                "upload: could not abort superseded session %s for recording %s",
-                stale.pk, recording.pk, exc_info=True,
-            )
-            stale.delete()
+    unbounded orphan state in the bucket, paid for by the tenant.
+
+    The store is only asked here, not changed: when the new start fails, the
+    old session comes back and its upload must be whole. The aborts follow the
+    commit; until one is certain the closed row holds the upload id."""
+    to_abort = False
+    for stale in recording.upload_sessions.filter(
+        Q(finalized_at__isnull=True) | Q(presigned_url__startswith=REPLACED)
+    ):
+        if stale.multipart_upload_id:
+            _replace_session(stale)
+            to_abort = True
+        else:
+            _let_go(stale, successor_keys={key})
+    if to_abort:
+        _after_commit(_abort_replaced_uploads, recording.pk)
 
 
+@transaction.atomic
 def create_upload_session(
     *,
     recording: Recording,
@@ -414,7 +502,8 @@ def create_upload_session(
     storage = get_storage()
     key = _storage_key(recording, filename=filename, content_type=content_type)
     ttl = int(recordings_settings.UPLOAD_SESSION_TTL_SECONDS)
-    _supersede_open_sessions(recording)
+    _lock_recording(recording.pk)
+    _supersede_open_sessions(recording, key)
     presigned_url = storage.presigned_put_url(
         key, expires_seconds=ttl, content_type=content_type
     )
@@ -432,6 +521,7 @@ def create_upload_session(
     return session
 
 
+@transaction.atomic
 def start_multipart_upload(
     *,
     recording: Recording,
@@ -482,7 +572,8 @@ def start_multipart_upload(
     storage = get_storage()
     key = _storage_key(recording, filename=filename, content_type=content_type)
     ttl = int(recordings_settings.MULTIPART_SESSION_TTL_SECONDS)
-    _supersede_open_sessions(recording)
+    _lock_recording(recording.pk)
+    _supersede_open_sessions(recording, key)
 
     if fingerprint is not None:
         upload_id = storage.create_multipart_upload(
@@ -518,10 +609,18 @@ def start_multipart_upload(
     return session, parts, part_size
 
 
+@transaction.atomic
 def abort_multipart_upload_session(*, session: UploadSession) -> None:
-    if session.multipart_upload_id:
-        get_storage().abort_multipart_upload(session.storage_key, session.multipart_upload_id)
-    session.delete()
+    """Drop an unfinished upload. A file that was already assembled stays,
+    and so does the closed row that names it, until the recording is erased
+    or another upload of it is accepted. A finished upload is left alone."""
+    _lock_recording(session.recording_id)
+    current = UploadSession.objects.filter(pk=session.pk).first()
+    if current is None:
+        return
+    session.finalized_at = current.finalized_at
+    if current.finalized_at is None:
+        _let_go(current)
 
 
 def _validated_parts(session: UploadSession, parts: list[dict] | None) -> list[dict]:
@@ -553,6 +652,25 @@ def _validated_parts(session: UploadSession, parts: list[dict] | None) -> list[d
     return items
 
 
+def _assemble(session: UploadSession, parts: list[dict]) -> None:
+    """Have the store make one object of the parts."""
+    storage = get_storage()
+    try:
+        storage.complete_multipart_upload(
+            session.storage_key, session.multipart_upload_id, parts
+        )
+    except Exception as exc:
+        # The object may be there all the same: an answer can get lost.
+        logger.warning(
+            "upload: the store did not confirm the assembly of %s; the upload is kept",
+            session.storage_key, exc_info=True,
+        )
+        raise UploadContentUncheckable(
+            session.storage_key, type(storage).__name__,
+            str(recordings_settings.UPLOAD_CONTENT_POLICY), "did not confirm the assembly",
+        ) from exc
+
+
 def _verify_stored_object(session: UploadSession) -> int:
     """Measure the stored object and enforce every invariant on it.
 
@@ -568,14 +686,32 @@ def _verify_stored_object(session: UploadSession) -> int:
     empty recording enters the pipeline with a size someone will be billed
     for."""
     storage = get_storage()
-    exists, actual_size = storage.head_object(session.storage_key)
+    policy = str(recordings_settings.UPLOAD_CONTENT_POLICY)
+
+    def unanswered(what: str) -> UploadContentUncheckable:
+        logger.warning(
+            "upload: the store did not answer for %s (%s); the upload is kept",
+            session.storage_key, what, exc_info=True,
+        )
+        return UploadContentUncheckable(
+            session.storage_key, type(storage).__name__, policy, f"did not answer ({what})"
+        )
+
+    try:
+        exists, actual_size = storage.head_object(session.storage_key)
+    except Exception as exc:
+        raise unanswered("size") from exc
+    if exists and actual_size is None:
+        raise unanswered("size")
     if not exists or not actual_size:
         raise UploadNotStored(session.storage_key)
     actual_size = int(actual_size)
     if actual_size > int(session.max_size_bytes):
-        raise UploadTooLarge(actual_size, int(session.max_size_bytes))
+        too_large = UploadTooLarge(actual_size, int(session.max_size_bytes))
+        # Above a size the client declared itself is no reason to delete.
+        too_large.object_refused = actual_size > accepted_upload_limit()
+        raise too_large
 
-    policy = str(recordings_settings.UPLOAD_CONTENT_POLICY)
     if policy != media_types.POLICY_OFF:
         try:
             prefix = storage.read_prefix(session.storage_key, media_types.PREFIX_BYTES)
@@ -599,21 +735,40 @@ def _verify_stored_object(session: UploadSession) -> int:
             raise UploadContentUncheckable(
                 session.storage_key, type(storage).__name__, policy
             ) from exc
-        media_types.check_prefix(prefix, policy=policy)
+        except Exception as exc:
+            raise unanswered("content") from exc
+        try:
+            media_types.check_prefix(prefix, policy=policy)
+        except media_types.UnsupportedUploadContent as exc:
+            if len(prefix) < min(media_types.PREFIX_BYTES, actual_size):
+                # Judged on less than was asked for: a cut answer.
+                raise unanswered("content") from exc
+            raise
     return actual_size
 
 
-def _cleanup_failed_upload(session: UploadSession) -> None:
-    """Remove the object and session left by an upload that failed
-    validation, so a rejected upload costs the tenant nothing."""
-    storage = get_storage()
+@transaction.atomic
+def _cleanup_failed_upload(session: UploadSession) -> bool:
+    """Remove the object and session of an upload whose stored content was
+    checked and refused, so a rejected upload costs the tenant nothing.
+
+    False when the store did not delete: the session stays with the object it
+    names, and a repeated finalize refuses and deletes again."""
+    # Another upload may have taken the key over since the content was read;
+    # none can while the recording is locked.
+    Recording.objects.select_for_update().filter(pk=session.recording_id).first()
+    row = UploadSession.objects.filter(pk=session.pk, finalized_at__isnull=True)
+    if not row.exists():
+        return True
     try:
-        storage.delete_object(session.storage_key)
+        get_storage().delete_object(session.storage_key)
     except Exception:
         logger.warning(
             "upload: could not delete rejected object %s", session.storage_key, exc_info=True
         )
-    UploadSession.objects.filter(pk=session.pk).delete()
+        return False
+    row.delete()
+    return True
 
 
 def finalize_upload(
@@ -636,8 +791,20 @@ def finalize_upload(
     :class:`~stapel_recordings.media_types.UnsupportedUploadContent` or
     :class:`UploadContentUncheckable` when the upload is not acceptable — or,
     for the last one, cannot be shown to be. In every one of those cases the
-    object and the session are cleaned up, the recording stays out of
-    ``queued`` and no ``recording.uploaded`` event is emitted.
+    recording stays out of ``queued`` and no ``recording.uploaded`` event is
+    emitted.
+
+    The object and the session are deleted only when a check that ran refused
+    the stored content: its type, or a measured size above
+    :func:`accepted_upload_limit`. An absent object, a store that did not
+    answer and a number the client sent delete nothing.
+
+    The same finalize can be repeated. After a multipart upload was assembled
+    it finishes if the store's answer to the assembly had arrived here and a
+    later step failed. If that answer was lost, or the process died before it
+    was recorded, the row still holds an upload id the store has dropped:
+    every repeat raises :class:`UploadContentUncheckable`, the recording stays
+    ``uploading`` and the file stays in the store.
 
     A verified (fingerprint) session is checked against the store first
     (:func:`.chunked.verify_manifest`): :class:`.chunked.UploadPartsMissing`
@@ -648,17 +815,22 @@ def finalize_upload(
         return _finalize_upload_locked(
             session=session, file_size_bytes=file_size_bytes, parts=parts
         )
-    except (
-        UploadNotStored,
-        UploadTooLarge,
-        UploadContentUncheckable,
-        media_types.UnsupportedUploadContent,
-    ):
-        # Cleanup runs OUTSIDE the finalize transaction on purpose: that
-        # transaction has just been unwound by this exception, so a delete
-        # issued inside it would roll back with it and leave the rejected
-        # object and its session alive.
-        _cleanup_failed_upload(session)
+    except Exception as exc:
+        # OUTSIDE the finalize transaction on purpose: that transaction has
+        # just been unwound by this exception, so anything written inside it
+        # would roll back with it.
+        refused = isinstance(exc, media_types.UnsupportedUploadContent) or getattr(
+            exc, "object_refused", False
+        )
+        if refused and _cleanup_failed_upload(session):
+            raise
+        if getattr(session, "_assembled", False):
+            # The store said it assembled the parts and has dropped the upload
+            # id: a repeat must check the object, not assemble again.
+            session.multipart_upload_id = ""
+            UploadSession.objects.filter(pk=session.pk, finalized_at__isnull=True).update(
+                multipart_upload_id=""
+            )
         raise
 
 
@@ -666,32 +838,35 @@ def finalize_upload(
 def _finalize_upload_locked(
     *, session: UploadSession, file_size_bytes: int | None = None, parts: list[dict] | None = None
 ) -> Recording:
-    recording = Recording.objects.select_for_update().get(pk=session.recording_id)
+    recording = _lock_recording(session.recording_id)
     # Two independent "already done" markers, and the session's is the one
     # that keeps holding after the pipeline has run: with audio-only ingest
     # the ``convert`` stage deletes the source container and CLEARS
     # ``file_storage_key``, so a late duplicate finalize would otherwise
     # find an empty key, re-verify an object that no longer exists, and
     # answer 409 for an upload that in fact succeeded.
-    if recording.file_storage_key or session.finalized_at:
+    if recording.file_storage_key or (session.finalized_at and not is_replaced(session)):
         return recording  # already finalized
+    # What happened to the upload while this waited for the lock.
+    current = UploadSession.objects.filter(pk=session.pk).first()
+    if current is None or is_replaced(current):
+        raise _gone()
+    if current.finalized_at:
+        return recording
+    session.multipart_upload_id = current.multipart_upload_id
 
     if file_size_bytes is not None and int(file_size_bytes) > int(session.max_size_bytes):
         raise UploadTooLarge(int(file_size_bytes), int(session.max_size_bytes))
 
-    storage = get_storage()
     if session.fingerprint and session.multipart_upload_id:
         # Verified upload: the store's own part list is checked and used.
         checked = chunked.verify_manifest(session, _validated_parts(session, parts))
-        storage.complete_multipart_upload(
-            session.storage_key, session.multipart_upload_id, checked
-        )
+        _assemble(session, checked)
     elif session.is_multipart and session.multipart_upload_id:
-        checked = _validated_parts(session, parts)
-        storage.complete_multipart_upload(
-            session.storage_key, session.multipart_upload_id, checked
-        )
+        _assemble(session, _validated_parts(session, parts))
 
+    if session.is_multipart:
+        session._assembled = True
     actual_size = _verify_stored_object(session)
 
     session.finalized_at = timezone.now()
@@ -703,7 +878,110 @@ def _finalize_upload_locked(
     recording.save(update_fields=["file_storage_key", "file_size_bytes", "status", "updated_at"])
 
     events.emit_uploaded(recording)
+    if recording.upload_sessions.filter(presigned_url__startswith=REPLACED).exists():
+        _after_commit(_delete_replaced_objects, recording.pk)
     return recording
+
+
+def _abort_replaced(session: UploadSession, live: list[UploadSession], in_use) -> bool:
+    """Abort the multipart upload a replaced row still names.
+
+    False when that could delete a file in use: a backend may drop the object
+    along with the upload. Raises when the store did not abort. The row keeps
+    the upload id in both cases."""
+    if not session.multipart_upload_id:
+        return True
+    key, upload_id = session.storage_key, session.multipart_upload_id
+    # A backend without uploads of its own gives one id to every upload of a key.
+    if (key, upload_id) not in {(s.storage_key, s.multipart_upload_id) for s in live}:
+        storage = get_storage()
+        if (
+            key in in_use
+            and not getattr(storage, "abort_keeps_object", False)
+            and storage.head_object(key)[0]
+        ):
+            return False
+        storage.abort_multipart_upload(key, upload_id)
+    session.multipart_upload_id = ""
+    session.save(update_fields=["multipart_upload_id"])
+    return True
+
+
+@transaction.atomic
+def _abort_replaced_uploads(recording_id) -> None:
+    """Abort what a committed start has replaced. What fails here keeps its
+    row and upload id for the next start, the next accepted upload or the
+    erasure."""
+    recording = Recording.objects.select_for_update().filter(pk=recording_id).first()
+    if recording is None:
+        return
+    sessions = list(recording.upload_sessions.all())
+    live = [s for s in sessions if not is_replaced(s)]
+    replaced = [s for s in sessions if is_replaced(s) and s.multipart_upload_id]
+    in_use = _keys_in_use({s.storage_key for s in replaced}, cleaning=recording_id)
+    for session in replaced:
+        try:
+            if _abort_replaced(session, live, in_use):
+                _let_go(session, successor_keys={s.storage_key for s in live})
+        except Exception:
+            logger.warning(
+                "upload: could not abort superseded session %s for recording %s",
+                session.pk, recording_id, exc_info=True,
+            )
+
+
+@transaction.atomic
+def _delete_replaced_objects(recording_id) -> None:
+    """Delete what earlier uploads of a recording left, once a later one is
+    accepted. Whatever fails here stays, with its row, until erasure."""
+    recording = Recording.objects.select_for_update().filter(pk=recording_id).first()
+    if recording is None:
+        return
+    storage = get_storage()
+    sessions = list(recording.upload_sessions.all())
+    replaced = [s for s in sessions if is_replaced(s)]
+    live = [s for s in sessions if not is_replaced(s)]
+    if not any(s.finalized_at for s in live):
+        return  # nothing was accepted
+    in_use = _keys_in_use({s.storage_key for s in replaced}, cleaning=recording_id)
+    elsewhere = in_use - {s.storage_key for s in live}
+    for session in replaced:
+        try:
+            aborted = _abort_replaced(session, live, in_use)
+            if session.storage_key not in in_use:
+                storage.delete_object(session.storage_key)
+        except Exception:
+            logger.warning(
+                "upload: could not delete the replaced object %s (its row is kept)",
+                session.storage_key, exc_info=True,
+            )
+            continue
+        if (
+            aborted and session.presigned_url == REPLACED_PARTS
+            and session.storage_key not in elsewhere
+        ):
+            session.delete()
+
+
+def _keys_in_use(keys, *, outside=(), cleaning=None) -> set[str]:
+    """Those of *keys* a recording (a soft-deleted one too) or an upload
+    session points at. Recordings whose id is in *outside* are not asked, nor
+    are the replaced sessions of the recording *cleaning*."""
+    keys, found = set(keys), set()
+    if not keys:
+        return found
+    recordings = Recording.objects.exclude(pk__in=outside)
+    for field in ("file_storage_key", "normalized_storage_key", "transcript_storage_key"):
+        found.update(
+            recordings.filter(**{f"{field}__in": keys}).values_list(field, flat=True)
+        )
+    found.update(
+        UploadSession.objects.exclude(recording_id__in=outside)
+        .exclude(recording_id=cleaning, presigned_url__startswith=REPLACED)
+        .filter(storage_key__in=keys)
+        .values_list("storage_key", flat=True)
+    )
+    return found
 
 
 __all__ = [

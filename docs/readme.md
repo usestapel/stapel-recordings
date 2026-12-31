@@ -3,8 +3,9 @@
 **An audio service, not a video host.** Upload whatever your users record
 on — a screen capture, a phone video, a voice memo — and this module keeps
 the audio track and only the audio track: extracted, downmixed to mono,
-stored once. The container is transport. It is deleted as soon as its audio
-is out, there is no field and no URL that hands it back, and that holds for
+stored once. The container is transport. It is deleted once its audio is
+recorded, unless it holds audio that was not extracted (see `MODULE.md`),
+there is no field and no URL that hands it back, and that holds for
 a 4 GB screen recording and a 3 MB voice memo alike. A host's storage bill
 therefore scales with **hours of speech** (~10.8 MB/hour at the default
 Opus profile), not with what the recording happened to be made on.

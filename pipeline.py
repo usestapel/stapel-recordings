@@ -99,7 +99,15 @@ from stapel_core.comm import mutate_and_emit
 from . import checkpoints, events
 from .conf import recordings_settings
 from .models import Recording, RecordingStatus
-from .stages import StageAwaiting, StageFatal, StageNeedsPayment, StageRetryable, get_stage
+from .stages import (
+    ConvertStage,
+    StageAwaiting,
+    StageFatal,
+    StageNeedsPayment,
+    StageRetryable,
+    get_stage,
+    purge_converted_source,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -345,7 +353,8 @@ def run_stage(recording_id: str, stage_index: int) -> None:
             # the duplicate guard: a finalize that rolled back leaves exactly
             # this state, and the watchdog re-drives it with the last stage's
             # index, which the guard alone would drop for ever.
-            _finalize(recording)
+            if _source_purged(recording, pipeline[-1]):
+                _finalize(recording)
             return
         if not recompute and stage_index <= _completed_index(recording):
             return  # duplicate delivery of an already-completed stage — no-op
@@ -375,6 +384,12 @@ def run_stage(recording_id: str, stage_index: int) -> None:
         if stage.status:
             recording.status = stage.status
         recording.save(update_fields=["status", "workflow_state", "updated_at"])
+
+        # Not before the conversion itself: it may be about to run again and
+        # needs its source.
+        converts = stage_name == ConvertStage.name or isinstance(stage, ConvertStage)
+        if not converts and not _source_purged(recording, stage_name):
+            return
 
         ctx = (recording.workflow_state or {}).get("pipeline", {}).get("ctx") or {}
         # Read BEFORE the stage consumes its input — see _mark_completed.
@@ -429,6 +444,18 @@ def run_stage(recording_id: str, stage_index: int) -> None:
 
         events.emit_stage_completed(recording, stage_name, next_index, **run_identity(recording))
         events.emit_stage(recording.id, next_index + 1)
+
+
+def _source_purged(recording: Recording, stage_name: str) -> bool:
+    """Delete the upload an earlier, committed ``convert`` has replaced.
+
+    False when the store refused: the recording is parked for a retry."""
+    try:
+        purge_converted_source(recording)
+    except StageRetryable as exc:
+        _handle_retry(recording, stage_name, exc.reason, exc.detail)
+        return False
+    return True
 
 
 def resume_stage(recording_id: str, task_id: str, result) -> None:

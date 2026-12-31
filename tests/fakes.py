@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import itertools
 
 from stapel_recordings.stages import Stage
 from stapel_recordings.storage import RecordingStorage
@@ -11,6 +12,7 @@ from stapel_recordings.storage import RecordingStorage
 # fresh one per resolved class) sees the same bytes.
 _STORE: dict[str, bytes] = {}
 _MULTIPART: dict[str, dict] = {}
+_IDS = itertools.count(1)
 #: complete_multipart_upload calls, in order: {key, upload_id, parts}.
 COMPLETED: list[dict] = []
 
@@ -73,7 +75,7 @@ class FakeStorage(RecordingStorage):
         _STORE.pop(key, None)
 
     def create_multipart_upload(self, key, content_type=None, *, checksum_algorithm=None):
-        upload_id = f"upload-{key}"
+        upload_id = f"upload-{next(_IDS)}-{key}"
         _MULTIPART[upload_id] = {"key": key, "verified": bool(checksum_algorithm), "parts": {}}
         return upload_id
 

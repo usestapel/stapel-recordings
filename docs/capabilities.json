@@ -1,7 +1,7 @@
 {
   "module": "stapel-recordings",
   "version": "0.48.4",
-  "provides": "An audio service, not a video host. Recording lifecycle: upload of any media container (presigned single-PUT and multipart), from which the audio track is extracted, downmixed to mono and stored — the container itself is never kept and never served back — then a configurable processing pipeline (convert, transcribe, diarize, merge) producing a unified speaker-attributed transcript, optional automatic summaries, and a watchdog that recovers stuck or abandoned recordings. Storage therefore scales with hours of speech (~10.8 MB/hour at the default Opus profile), not with what the recording was made on.",
+  "provides": "An audio service, not a video host. Recording lifecycle: upload of any media container (presigned single-PUT and multipart), from which the audio track is extracted, downmixed to mono and stored — the container itself is never served back and is deleted afterwards, unless the extraction may have missed some of its audio — then a configurable processing pipeline (convert, transcribe, diarize, merge) producing a unified speaker-attributed transcript, optional automatic summaries, and a watchdog that recovers stuck or abandoned recordings. Storage therefore scales with hours of speech (~10.8 MB/hour at the default Opus profile), not with what the recording was made on.",
   "axes": [
     {
       "key": "SUMMARIZE_ENABLED",
@@ -381,6 +381,12 @@
       ]
     },
     {
+      "name": "is_replaced",
+      "kind": "factory",
+      "path": "stapel_recordings.services.is_replaced",
+      "intent": "Tell an upload session row that only names a leftover object from a real one: a start or an abort closes the earlier session this way, with finalized_at set. Ask it wherever you read UploadSession.finalized_at as 'this upload was accepted'."
+    },
+    {
       "name": "start_multipart_upload",
       "kind": "factory",
       "path": "stapel_recordings.services.start_multipart_upload",
@@ -475,6 +481,12 @@
       "kind": "factory",
       "path": "stapel_recordings.stages.llm_context",
       "intent": "The context block for an llm.* payload; the agent stamps it on each ledger row."
+    },
+    {
+      "name": "purge_converted_source",
+      "kind": "factory",
+      "path": "stapel_recordings.stages.purge_converted_source",
+      "intent": "Delete the upload convert has replaced (workflow_state['source_purge']) and clear its key. The driver calls it at the delivery after the conversion was committed; call it yourself only where you run ConvertStage outside the driver, on a row re-read from the database."
     },
     {
       "name": "raise_for_transcribe_failure",

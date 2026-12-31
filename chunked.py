@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import logging
 import re
 from datetime import timedelta
 
@@ -40,6 +41,8 @@ from .errors import (
 )
 from .models import UploadSession
 from .storage import get_storage
+
+logger = logging.getLogger(__name__)
 
 FINGERPRINT_PREFIX = b"stapel-upload-v1\n"
 #: Storage checksum algorithm a verified upload is created with.
@@ -108,8 +111,9 @@ class NotAVerifiedUpload(StapelServiceError, ValueError):
 
 
 class PartsUnlistable(StapelServiceError, RuntimeError):
-    """The storage backend cannot list parts, so a verified upload cannot be
-    checked. HTTP: ``503 error.503.recording_upload_unverifiable``."""
+    """The storage backend cannot list parts, or the store did not, so a
+    verified upload cannot be checked. Nothing is deleted.
+    HTTP: ``503 error.503.recording_upload_unverifiable``."""
 
     def __init__(self, backend: str):
         super().__init__(503, ERR_503_UPLOAD_UNVERIFIABLE)
@@ -180,8 +184,31 @@ def _stored_parts(session: UploadSession) -> list[dict]:
     storage = get_storage()
     try:
         return list(storage.list_parts(session.storage_key, session.multipart_upload_id))
-    except NotImplementedError as exc:
+    except Exception as exc:
+        logger.warning(
+            "upload: the store did not list the parts of %s", session.storage_key, exc_info=True
+        )
         raise PartsUnlistable(type(storage).__name__) from exc
+
+
+def _is_assembled(session: UploadSession) -> bool:
+    """The store has made the parts into one object and dropped the upload
+    id, but the upload is not accepted yet: nothing is left to send, only
+    complete."""
+    return bool(
+        session.is_multipart and not session.multipart_upload_id and not session.finalized_at
+    )
+
+
+def _assembled_parts(size: int, part_size: int) -> list[dict]:
+    """Every part of an assembled upload, as the manifest lists them."""
+    return [
+        {
+            "part_number": n, "etag": "",
+            "size": expected_part_size(n, size, part_size), "sha256": None,
+        }
+        for n in range(1, total_parts_for(size, part_size) + 1)
+    ]
 
 
 def _good_parts(session: UploadSession, stored: list[dict]) -> dict[int, dict]:
@@ -241,7 +268,8 @@ def mint_part_urls(session: UploadSession, parts: list[dict], *, expires_seconds
 
     storage = get_storage()
     minted = []
-    for n, digest in wanted:
+    # An assembled upload takes no more parts: no address, complete it.
+    for n, digest in [] if _is_assembled(session) else wanted:
         b64 = hex_to_b64(digest)
         minted.append(
             {
@@ -270,7 +298,11 @@ def manifest(session: UploadSession) -> dict:
     any other size is reported missing, so a resume re-sends it."""
     if not is_verified(session):
         raise NotAVerifiedUpload(f"session {session.pk} is not a verified upload")
-    good = _good_parts(session, _stored_parts(session))
+    if _is_assembled(session):
+        stored = _assembled_parts(session.max_size_bytes, session.part_size_bytes)
+    else:
+        stored = _stored_parts(session)
+    good = _good_parts(session, stored)
     total = int(session.total_parts)
     return {
         "part_size_bytes": int(session.part_size_bytes),

@@ -1,5 +1,248 @@
 # Changelog
 
+## Unreleased
+
+No migration, no new setting. In the schema one operation gains a documented
+404. **Upgrade: earlier versions can lose a person's recording.** An erasure
+done by a 0.48.4 process that is still running leaves the files of unfinished
+uploads in the bucket.
+
+### Fixed — an uploaded file could be deleted although nothing was wrong with it
+
+Versions 0.14.0 to 0.48.4. Finishing an upload deleted the stored file and
+its session, for good, when
+
+- the store did not answer, timed out, refused the credentials or had lost
+  the bucket for a moment (`S3Backend` read every error as "no such file");
+- the file was still on its way when the client called finalize;
+- `DjangoStorageBackend` could not read the file's size;
+- the content check could not run (`UploadContentUncheckable`);
+- the client sent a `file_size_bytes` above the limit, whatever the real size.
+
+Now a file is deleted only when a check that ran refused it: its content
+(415), or a measured size above the deployment's own ceiling (413). In every
+other case the file and the session stay and the same finalize can be
+repeated.
+
+For a multipart upload that the store had already assembled, the repeat
+finishes when the store's answer to the assembly had arrived and a later step
+failed. **It does not yet** when that answer was lost or the process died
+before the commit: every repeat is refused (503), and the recording stays
+`uploading`. The file is not deleted; the client has to upload again. This was
+already so in earlier versions.
+
+A refused file that the store then failed to delete keeps its session, so a
+repeated finalize refuses it and deletes it again. That repeat deletes nothing
+once the client has started another upload.
+
+### Fixed — the uploaded file was deleted before its audio was recorded
+
+Versions 0.22.0 to 0.48.4, with audio-only ingest (the default). `convert`
+deleted the uploaded file inside the database transaction that recorded the
+extracted audio. If that transaction was lost (a worker killed, a dropped
+database connection), the row named a file that no longer existed, every
+retry ended in `convert` / `download_failed`, and the extracted audio lay in
+the bucket with nothing pointing at it. The file is now deleted at the next
+`recording.stage` delivery, after the commit.
+
+### Fixed — the uploaded file was deleted when not all of its audio was kept
+
+Versions 0.22.0 to 0.48.4. ffmpeg can stop in the middle of a damaged file
+and report success, and only the first audio track is extracted. The upload
+is now kept when the extracted audio is more than 2 seconds shorter than the
+upload says it is, and when the upload has more than one audio track.
+`workflow_state["source_kept"]` holds the reason.
+
+**Only a duration written in the container is compared**: mp4/mov/m4a/3gp,
+Matroska/WebM, Ogg, FLAC and AIFF (`stages.STATED_DURATION_FORMATS`, by the
+probe's `format_name`). Any other upload is deleted after the commit as
+before, and if it is damaged in the middle, the rest of it can still be lost:
+
+- `.mp3`, `.aac`, `.amr`, `.wav`, `.wma`: the probe may have guessed the
+  duration, by several times, and does not say so;
+- a live recording made by a browser (`MediaRecorder` `.webm`): it states none;
+- a file whose container states the shortened duration;
+- when the probe fails or gives no `format_name` (a `probe_source` of your
+  own), or the normalizer returns no duration.
+
+### Fixed — a multipart upload that could not be aborted lost its id
+
+Versions 0.14.0 to 0.48.4. Starting a new upload dropped the old session even
+when the abort had failed, and `S3Backend` hid the failure. The old upload is
+now aborted after the new one is committed, so a start that fails leaves the
+old upload whole and it can be resumed. Until an abort succeeds, the closed
+row (`replaced:`, see below) keeps the upload id; the next new upload of that
+recording, an accepted one and the erasure try again.
+
+### Fixed — erasure left files of uploads that were never accepted
+
+All versions to 0.48.4. Erasure deleted only the objects the recording's own
+columns named. The file of an upload that was never finished, or whose finish
+failed, stayed in the bucket for good, and so did the parts of an open
+multipart upload; the session row, the only pointer, went away.
+
+`erase()`, the same for a recording, an account, a workspace and a meeting,
+now also
+
+- deletes the object of every upload session and aborts its open multipart
+  upload;
+- looks for what no row names: a handed-over transcript, the audio or the
+  transcript of a stage whose transaction was lost, and, for a recording
+  without an accepted upload, `audio.<ext>` for every allowed extension;
+- keeps the recording, its sessions and their keys, and raises
+  `GDPRStorageDeleteError`, when the store did not delete or abort something.
+  A repeat finishes it. A failed probe is no longer read as "not there": the
+  object is deleted without asking;
+- leaves an object that a recording outside this erasure points at (also a
+  soft-deleted one).
+
+A start, a finish or an abort that runs at the same moment waits for the
+erasure and answers 404, without writing.
+
+**What can still appear after an erasure:** a single PUT to an address handed
+out before it, for `UPLOAD_SESSION_TTL_SECONDS` (15 minutes; a PUT already
+running may end later), and a transcript that a running `llm.transcribe`
+writes to its address, for `TRANSCRIBE_AUDIO_URL_TTL_SECONDS` (1 hour).
+Nothing removes those. Parts of an aborted multipart upload are refused.
+
+### Fixed — starting again dropped the last pointer to a kept file
+
+A new start, or an abort, no longer drops the row of an upload whose object
+may exist under another key. The row stays, closed: `presigned_url` starts
+with `replaced:`, `finalized_at` is set, `is_multipart` is false and
+`fingerprint` is empty. No endpoint, `lookup` or duplicate check sees it, and
+a 0.48.4 process working beside this version neither finishes nor deletes
+anything through it. When a later upload is accepted, the replaced object is
+deleted after that commit, unless something still points at its key.
+
+### Fixed — an assembled upload could not be resumed
+
+If the store had assembled a multipart upload and a later check failed, the
+parts manifest and the lookup asked the store for an empty upload id (500).
+Now the manifest lists every part and nothing missing, minting returns no
+address, and complete finishes. After the session's deadline they answer
+"expired" as for any upload; the file stays until a new upload is accepted.
+
+### Who removes the files that are no longer deleted
+
+- An upload that `convert` kept, and the file of an upload that was never
+  finished: the erasure of its recording. A later accepted upload of the same
+  recording removes the latter earlier. `recordings_reconcile` only marks the
+  recording as failed (`upload_abandoned`).
+- Files whose session an earlier version already dropped: erasure finds them
+  only for a recording without an accepted upload. Nothing finds parts of a
+  multipart upload whose id was dropped; use a lifecycle rule of your bucket.
+- A person who never erases: nothing removes an unfinished file by age.
+
+### Known limits
+
+- A new upload with the same file extension overwrites the kept file.
+- A host that deletes a `Recording` row directly, or the user row before the
+  account's erasure, orphans the files: nothing finds them afterwards.
+- A single PUT address handed out before an erasure works until it expires.
+- A 0.48.4 process beside this version may answer a finalize of a replaced
+  session with 200 and the status `uploading`; it finishes and deletes nothing.
+- A refused file is deleted a moment after it was read. A file that arrives at
+  the same address in between is deleted with it, as in earlier versions.
+
+### What changes for hosts
+
+- Do not take `finalized_at` alone for "this upload was accepted": exclude
+  `presigned_url` starting with `replaced:` (`services.is_replaced`).
+- `create_upload_session`, `start_multipart_upload`, `finalize_upload` and
+  `abort_multipart_upload_session` lock the recording and raise a 404
+  `StapelServiceError` when it is gone (`finalize_upload` raised
+  `Recording.DoesNotExist`). An abort leaves a finished session alone.
+- Erasure needs permission to abort multipart uploads
+  (`s3:AbortMultipartUpload`) and makes a few more calls per recording.
+- Erase an account BEFORE deleting its user row: `Recording.owner` becomes
+  empty with the user, and an erasure by account finds nothing then.
+
+- `finalize_upload`: a store that does not answer raises
+  `UploadContentUncheckable` (503), also where 409 or an unhandled exception
+  came before. The same when it refuses to assemble the parts, and
+  `PartsUnlistable` (also 503) when it does not list those of a verified
+  upload. `UploadNotStored` (409) no longer means "start again": the
+  client may send the file to the same address, or just finalize again. After
+  409, 413 for a client's number and 503 the session still exists.
+- `S3Backend` calls an object absent only when the store names it: a 404 to
+  `HEAD` does not tell a missing object from a missing bucket, so it is
+  followed by one `GET` of the same key, which must answer `NoSuchKey`.
+  Everything else raises; a missing bucket at finalize is 503, not 409. No
+  new permission. A store that hides absence behind 403 (AWS without
+  `s3:ListBucket`) gives 503 for a file that has not arrived yet.
+- A storage backend of your own may declare `abort_keeps_object = True` when
+  its `abort_multipart_upload` never deletes an object already stored under
+  the key (`S3Backend` does). Without it, a replaced upload whose key is in
+  use again is not aborted while a file lies there; the erasure does it.
+- A test that starts an upload twice inside one test transaction sees the old
+  multipart upload aborted only when the `on_commit` callbacks run
+  (`captureOnCommitCallbacks(execute=True)`).
+- `S3Backend.abort_multipart_upload` raises unless the store aborted or
+  answered `NoSuchUpload`. The abort endpoint therefore answers 5xx, not 204,
+  when the store is down or the bucket is missing.
+- A storage backend of your own must raise from `head_object` and
+  `abort_multipart_upload` when it cannot tell: files are forgotten on their
+  answer.
+  `recordings_audio_census --measure` stops instead of counting files as
+  missing.
+- `ConvertStage`: hooks and their order are the same, `keep_source` is still
+  asked once after the conversion. After `super().run()` the file is still
+  there and `file_storage_key` is still set; both go at the next delivery.
+  `_purge_source` only marks the file (`workflow_state["source_purge"]`), so
+  an override that deletes by itself still deletes before the commit.
+  `source_purge_failed` is reported under the stage that was about to run,
+  not under `convert`.
+- A test that calls `ConvertStage().run()` directly and expects the file to
+  be gone must also call `stages.purge_converted_source(recording)`.
+- A `NORMALIZER` that shortens the audio on purpose now keeps the upload,
+  also without `keep_source`.
+
+### How to look for affected recordings
+
+Read-only, in `manage.py shell`:
+
+```python
+from django.db.models import Count, Exists, OuterRef, Q
+from django.db.models.functions import TruncDate
+from stapel_recordings.models import Recording, UploadSession
+
+empty = lambda f: Q(**{f"{f}__isnull": True}) | Q(**{f: ""})
+sessions = UploadSession.objects.filter(recording=OuterRef("pk"))
+replaced = Q(presigned_url__startswith="replaced:")  # closed, still names a file
+
+# Possibly deleted at finalize: no file and no session left.
+Recording.objects.filter(
+    empty("file_storage_key"), empty("normalized_storage_key"),
+).filter(
+    Q(status="uploading") | Q(status="error", workflow_state__last_error__stage="upload"),
+).annotate(
+    day=TruncDate("created_at"),
+    has_session=Exists(sessions.exclude(replaced)),
+    has_replaced=Exists(sessions.filter(replaced)),
+).filter(
+    has_session=False,
+).values("day", "status", "has_replaced").annotate(n=Count("pk")).order_by("day", "status")
+
+# Source deleted before the commit: the audio may still be in the bucket.
+Recording.objects.filter(
+    empty("normalized_storage_key"), status="error",
+    workflow_state__last_error__stage="convert",
+    workflow_state__last_error__reason__contains="download_failed",
+).values_list("pk", "created_at", "file_storage_key")
+```
+
+The first counts too many: an upload that never arrived, was refused or was
+aborted by the client looks the same. It leaves out a recording whose upload
+was started again and is still open. Many on one day point at an outage.
+Where `has_replaced` is false, the file is gone unless the bucket keeps
+versions, or the log has `could not delete rejected object` for it. Where it
+is true, an earlier upload was replaced or aborted, and its file may be whole:
+look in the bucket for the `storage_key` of the recording's `replaced:`
+sessions. For the second, look in the bucket for
+`audio.normalized.*` beside the recording's `file_storage_key`; if it is
+there, the audio is not lost. This version does not relink it by itself.
+
 ## [0.48.4] — 2026-12-31
 
 Patch. No migration. Schema annotations only: values and JSON are unchanged,

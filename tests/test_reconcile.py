@@ -8,7 +8,9 @@ from django.utils import timezone
 from stapel_recordings import events
 from stapel_recordings.models import Recording, RecordingStatus
 
-pytestmark = pytest.mark.django_db
+# The command closes its connections between passes; PostgreSQL cannot do that
+# inside the transaction a plain ``django_db`` test runs in.
+pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def _age(recording, hours):

@@ -10,7 +10,7 @@
 [![license](https://img.shields.io/github/license/usestapel/stapel-recordings)](https://github.com/usestapel/stapel-recordings/blob/main/LICENSE)
 [![llms.txt](https://img.shields.io/badge/llms.txt-blue)](https://github.com/usestapel/stapel-recordings/blob/main/docs/llms.txt)
 
-> An audio service, not a video host. Recording lifecycle: upload of any media container (presigned single-PUT and multipart), from which the audio track is extracted, downmixed to mono and stored — the container itself is never kept and never served back — then a configurable processing pipeline (convert, transcribe, diarize, merge) producing a unified speaker-attributed transcript, optional automatic summaries, and a watchdog that recovers stuck or abandoned recordings. Storage therefore scales with hours of speech (~10.8 MB/hour at the default Opus profile), not with what the recording was made on.
+> An audio service, not a video host. Recording lifecycle: upload of any media container (presigned single-PUT and multipart), from which the audio track is extracted, downmixed to mono and stored — the container itself is never served back and is deleted afterwards, unless the extraction may have missed some of its audio — then a configurable processing pipeline (convert, transcribe, diarize, merge) producing a unified speaker-attributed transcript, optional automatic summaries, and a watchdog that recovers stuck or abandoned recordings. Storage therefore scales with hours of speech (~10.8 MB/hour at the default Opus profile), not with what the recording was made on.
 
 Part of the [Stapel framework](https://github.com/usestapel) — composable Django apps that deploy as a monolith or as microservices without changing module code.
 
@@ -28,7 +28,7 @@ pip install stapel-recordings
 | Python | `>=3.11` (3.11, 3.12, 3.13, 3.14) |
 | HTTP operations | 19 |
 | Config axes | 1 |
-| Usage surface | 89 |
+| Usage surface | 91 |
 | Extension points | 7 |
 | Error codes | 70 |
 | Fleet dependencies | [`stapel-agent`](https://github.com/usestapel/stapel-agent) (optional) · [`stapel-auth`](https://github.com/usestapel/stapel-auth) (optional) · [`stapel-core`](https://github.com/usestapel/stapel-core) |
@@ -42,8 +42,9 @@ pip install stapel-recordings
 **An audio service, not a video host.** Upload whatever your users record
 on — a screen capture, a phone video, a voice memo — and this module keeps
 the audio track and only the audio track: extracted, downmixed to mono,
-stored once. The container is transport. It is deleted as soon as its audio
-is out, there is no field and no URL that hands it back, and that holds for
+stored once. The container is transport. It is deleted once its audio is
+recorded, unless it holds audio that was not extracted (see `MODULE.md`),
+there is no field and no URL that hands it back, and that holds for
 a 4 GB screen recording and a 3 MB voice memo alike. A host's storage bill
 therefore scales with **hours of speech** (~10.8 MB/hour at the default
 Opus profile), not with what the recording happened to be made on.

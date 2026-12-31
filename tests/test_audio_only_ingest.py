@@ -277,9 +277,12 @@ def uploaded_video(extracting, make_recording):
 
 
 def _run_convert(recording):
-    from stapel_recordings.stages import ConvertStage
+    """The conversion, then what the driver does at the next delivery."""
+    from stapel_recordings.models import Recording
+    from stapel_recordings.stages import ConvertStage, purge_converted_source
 
-    return ConvertStage().run(recording, {})
+    ConvertStage().run(recording, {})
+    purge_converted_source(Recording.objects.get(pk=recording.pk))
 
 
 def test_video_in_audio_only_object_out(uploaded_video):
